@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#171838">
+  <title>Kitchen Hardware Maker</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#project" aria-label="Kitchen Hardware Maker home">
+      <span class="brand-mark" aria-hidden="true">▥</span>
+      <span>Kitchen Hardware<span class="brand-subtitle">List Maker</span></span>
+    </a>
+    <nav aria-label="Workspace">
+      <a href="#project" class="nav-link active"><span aria-hidden="true">▤</span> Project</a>
+      <a href="#hardware" class="nav-link"><span aria-hidden="true">☷</span> Hardware list</a>
+      <button type="button" id="rules-button" class="nav-link"><span aria-hidden="true">⚙</span> Hardware rules</button>
+    </nav>
+    <div class="sidebar-footer">
+      <span class="online" aria-hidden="true"></span>
+      <span>Local workspace<small>Sketches stay on this machine</small></span>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div class="breadcrumb"><label for="projects">Project</label> <select id="projects" aria-label="Switch project"></select></div>
+      <div class="examples">
+        <label for="example-select">Examples</label>
+        <select id="example-select" aria-label="Choose a sample kitchen">
+          <option value="">Choose an example</option>
+          <option value="sample-one">Kitchen 1 · 20″ channels</option>
+          <option value="sample-two">Kitchen 2 · 18″ channels</option>
+          <option value="sample-three">Kitchen 3 · 20″ channels</option>
+          <option value="sample-four">Kitchen 4 · Tandem and pullout</option>
+          <option value="sample-five">Kitchen 5 · 18″ channels</option>
+        </select>
+        <button class="button ghost compact" id="load-example" type="button">Load</button>
+      </div>
+    </header>
+    <div class="workspace" id="project">
+      <section class="intro" aria-labelledby="project-heading">
+        <div>
+          <div class="project-label"><span id="project-tag" class="badge violet">Sample project</span><span id="project-saved"></span></div>
+          <h1 id="project-heading">Kitchen hardware list</h1>
+          <div class="project-info"><span id="project-name">L-shaped kitchen</span><button type="button" class="icon-button" id="rename" aria-label="Rename project">✎</button></div>
+        </div>
+        <button class="button primary" id="import-button" type="button"><span aria-hidden="true">↑</span> Import sketch</button>
+        <input type="file" id="image-input" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
+      </section>
+
+      <div class="board">
+        <section class="panel layout-panel" aria-labelledby="layout-title">
+          <header class="panel-head">
+            <div><h2 id="layout-title">Kitchen layout</h2><p id="layout-subtitle">Sample redrawn from the hand sketch</p></div>
+            <button type="button" class="button outline compact" id="scan"><span aria-hidden="true">⌖</span> Scan sketch</button>
+          </header>
+          <div class="layout-tools" id="layout-tools" hidden>
+            <button type="button" class="button outline compact" id="mark">Mark cabinet</button>
+            <button type="button" class="button outline compact" id="crop">Select scan area</button>
+            <button type="button" class="button ghost compact" id="clear-crop" hidden>Clear area</button>
+            <button type="button" class="button ghost compact" id="rotate">Rotate right</button>
+          </div>
+          <div class="plan">
+            <div id="plan-surface" class="plan-surface">
+              <canvas id="drawing" width="880" height="620" aria-label="Redrawn L-shaped sample kitchen"></canvas>
+              <img id="sketch" alt="Imported kitchen sketch" hidden>
+              <div id="plan-pins" class="pins"></div>
+              <div id="crop-box" class="crop-box" hidden></div>
+            </div>
+            <div class="plan-footer">
+              <span><i class="dot purple"></i> Reviewed</span>
+              <span><i class="dot amber"></i> Needs review</span>
+              <span id="plan-scale">Diagram is illustrative</span>
+            </div>
+          </div>
+          <div class="scan-result" id="scan-result" hidden>
+            <p id="scan-message" role="status"></p>
+            <details id="scan-notes" hidden><summary>Show recognized text</summary><ul id="scan-lines"></ul></details>
+          </div>
+        </section>
+
+        <section class="panel modules-panel" aria-labelledby="module-title">
+          <header class="panel-head">
+            <div><h2 id="module-title">Cabinet review</h2><p id="module-subtitle">Confirm what goes into each cabinet</p></div>
+            <button class="button outline compact" id="add-module" type="button"><span aria-hidden="true">+</span> Cabinet</button>
+          </header>
+          <div class="module-summary">
+            <span id="review-count"></span><progress id="review-progress" value="0" max="1" aria-label="Cabinets reviewed"></progress>
+          </div>
+          <div id="modules" class="modules"></div>
+        </section>
+      </div>
+
+      <section class="panel hardware-panel" id="hardware" aria-labelledby="hardware-title">
+        <header class="panel-head">
+          <div><h2 id="hardware-title">Hardware list <span class="badge neutral" id="item-count"></span></h2><p id="hardware-status"></p></div>
+          <div class="actions">
+            <button class="button outline compact" type="button" id="add-hardware"><span aria-hidden="true">+</span> Add item</button>
+            <button class="button primary compact" type="button" id="export"><span aria-hidden="true">↓</span> Export CSV</button>
+          </div>
+        </header>
+        <div class="hardware-tabs" id="hardware-tabs">
+          <button type="button" class="tab active" id="calculated-tab" aria-pressed="true">Calculated list</button>
+          <button type="button" class="tab" id="reference-tab" aria-pressed="false">Handwritten reference</button>
+        </div>
+        <label class="completion" id="completion-label"><input type="checkbox" id="completion"> I’ve checked job-specific fittings and quantities</label>
+        <div class="table-wrap">
+          <table>
+            <thead id="hardware-head"></thead>
+            <tbody id="hardware-rows"></tbody>
+          </table>
+        </div>
+        <div id="manual-items" hidden>
+          <h3>Manual additions</h3>
+          <div id="manual-rows"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="module-dialog" aria-labelledby="module-dialog-title">
+    <form id="module-form">
+      <div class="dialog-head"><div><h2 id="module-dialog-title">Review cabinet</h2><p>Use 0 for counts that do not apply.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></div>
+      <div class="fields">
+        <label>Cabinet ID <input name="id" required maxlength="30" placeholder="C-1"></label>
+        <label>Cabinet type <select name="kind" id="kinds"></select></label>
+        <label>Label <input name="name" maxlength="100" placeholder="e.g. Sink cabinet"></label>
+        <label>Width (mm) <input name="width" type="number" min="1" step="1" max="12000" placeholder="Optional"></label>
+        <label>Doors <input name="doors" type="number" min="0" max="100" step="1" placeholder="Unknown"></label>
+        <label>Hinge type <select name="hinge"><option value="">Select if applicable</option><option value="standard">0°</option><option value="right">90°</option><option value="wide">180°</option><option value="offset">8 hinge</option></select></label>
+        <label>Drawers <input name="drawers" type="number" min="0" max="100" step="1" placeholder="Unknown"></label>
+        <label>Drawer hardware length (in) <input name="slide" type="number" min="1" max="60" step="1" placeholder="If applicable"></label>
+        <label>Drawer hardware <select name="drawerSystem"><option value="slides">Standard channels</option><option value="tandem">Tandem baskets</option><option value="metabox">Metabox channels</option></select></label>
+        <label>Shelves <input name="shelves" type="number" min="0" max="100" step="1" placeholder="Unknown"></label>
+        <label>Handles <input name="handles" type="number" min="0" max="100" step="1" placeholder="Unknown"></label>
+        <label class="wide check"><input name="microwave" type="checkbox"> Include a microwave shelf bracket set</label>
+        <label class="check"><input name="basket" type="checkbox"> 3-basket set with cutlery tray</label>
+        <label>Basket width × depth (in) <input name="basketSize" maxlength="24" placeholder="e.g. 17 × 20"></label>
+        <label>Bottle pullout width × depth (in) <input name="pulloutSize" maxlength="24" placeholder="e.g. 6 × 18"></label>
+        <label>Separate pullout channel (in) <input name="pulloutSlide" type="number" min="1" max="60" step="1" placeholder="If needed"></label>
+        <label class="wide">Notes <textarea name="note" rows="2" maxlength="400"></textarea></label>
+      </div>
+      <p class="form-error" id="module-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="button danger" id="delete-module">Remove</button>
+        <button type="submit" class="button outline" value="draft">Save draft</button>
+        <button type="submit" class="button primary" value="reviewed">Confirm cabinet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="rules-dialog" aria-labelledby="rules-title">
+    <form id="rules-form">
+      <div class="dialog-head"><div><h2 id="rules-title">Hardware rules</h2><p>Set quantities for this project per door, drawer, shelf, or cabinet. Use {length} in drawer-channel names to include the length.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></div>
+      <div id="rule-rows"></div>
+      <div class="dialog-actions">
+        <button type="button" class="button outline" id="add-rule">+ Add rule</button>
+        <button type="submit" class="button primary">Save rules</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="item-dialog" aria-labelledby="item-dialog-title">
+    <form id="item-form">
+      <div class="dialog-head"><div><h2 id="item-dialog-title">Add hardware item</h2><p>Use this for baskets, fasteners and job-specific fittings.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></div>
+      <div class="fields">
+        <label class="wide">Item <input name="item" required maxlength="120"></label>
+        <label>Quantity <input name="quantity" type="number" min="1" max="999999" step="1" value="1" required></label>
+        <label>Unit <select name="unit"><option>pc</option><option>pair</option><option>set</option><option>pack</option></select></label>
+      </div>
+      <div class="dialog-actions"><button id="delete-item" type="button" class="button danger">Remove</button><button type="submit" class="button primary">Save item</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="name-dialog" aria-labelledby="name-title">
+    <form id="name-form">
+      <div class="dialog-head"><h2 id="name-title">Project name</h2><button type="button" class="icon-button close" aria-label="Close">×</button></div>
+      <label>Name <input name="name" maxlength="120" required></label>
+      <div class="dialog-actions"><button class="button primary" type="submit">Save name</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
