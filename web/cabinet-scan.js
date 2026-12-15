@@ -177,7 +177,6 @@ export function cabinetFromLabel(label) {
 // Find long ink strokes in a reduced image. Four connected strokes must surround a label
 // before the app suggests a cabinet area. Users can replace the area on irregular sketches.
 export function findCabinetAreas(canvas, labels, bounds) {
-  if (!labels.length) return new Map();
   const reduced = document.createElement('canvas');
   const scale = Math.min(1, 600 / Math.max(canvas.width, canvas.height));
   reduced.width = Math.max(1, Math.round(canvas.width * scale));
@@ -203,7 +202,33 @@ export function findCabinetAreas(canvas, labels, bounds) {
       w: box.w / width * bounds.w, h: box.h / height * bounds.h,
     });
   }
-  return areas;
+  const unlabelled = [];
+  if (labels.length === 0) {
+    const candidates = new Map();
+    for (let y = .10; y < .95; y += .07) {
+      for (let x = .10; x < .95; x += .07) {
+        const box = outlineAround(x * width, y * height, across, down, width, height);
+        if (!box || box.w * box.h < width * height * .012) continue;
+        candidates.set([box.x, box.y, box.w, box.h].join(','), box);
+      }
+    }
+    const size = box => box.w * box.h;
+    const intersects = (a, b) => {
+      const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      return w > 0 && h > 0 && w * h > Math.min(size(a), size(b)) * .18;
+    };
+    const accepted = [];
+    for (const box of [...candidates.values()].sort((a, b) => size(b) - size(a))) {
+      if (!accepted.some(other => intersects(box, other))) accepted.push(box);
+      if (accepted.length === 24) break;
+    }
+    for (const box of accepted) unlabelled.push({
+      x: bounds.x + box.x / width * bounds.w, y: bounds.y + box.y / height * bounds.h,
+      w: box.w / width * bounds.w, h: box.h / height * bounds.h,
+    });
+  }
+  return { areas, unlabelled };
 }
 
 function inside(area, x, y) {

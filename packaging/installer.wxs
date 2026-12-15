@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Kitchen Hardware Maker" Language="1033" Version="2.0.0"
+           Manufacturer="Kitchen Hardware Maker" UpgradeCode="8BE7E6B9-9414-40C4-BECF-23DFD2EE1A62">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Kitchen Hardware Maker is already installed." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Icon Id="AppIcon" SourceFile="app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="Kitchen Hardware Maker">
+            <Component Id="ApplicationFiles" Guid="875A3D33-578D-48C3-B07D-837775D10277" Win64="yes">
+              <File Id="ApplicationExe" Source="Kitchen Hardware Maker.exe" />
+              <File Id="NativeNotices" Source="Third-party licenses.txt" />
+              <RegistryValue Root="HKCU" Key="Software\KitchenHardwareMaker" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenuShortcut" Guid="F6E54B6A-E6D9-46EE-8E16-2041F4A7307F" Win64="yes">
+          <Shortcut Id="StartMenuLink" Name="Kitchen Hardware Maker" Target="[#ApplicationExe]"
+                    WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" Description="Edit kitchen layouts and calculate hardware" />
+          <RegistryValue Root="HKCU" Key="Software\KitchenHardwareMaker" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Application" Title="Kitchen Hardware Maker" Level="1">
+      <ComponentRef Id="ApplicationFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>

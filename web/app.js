@@ -1,98 +1,34 @@
-import {
-  assemble, basketDimensions, examples, exportRows, initialRules, kinds,
-  missingDetails, newModule, sources,
-} from './hardware.js';
-import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, readCabinet } from './cabinet-scan.js';
-import { withScanner } from './ocr.js';
+import { assemble, basketDimensions, exportRows, kinds, missingDetails, newModule, sources } from './hardware.js';
+import { createExample, examples } from './examples.js';
+import { drawPlan, areaOf, hitObject } from './diagram.js';
+import { convertPhoto, nextCabinetId, wholePlan } from './conversion.js';
+import { emptyProject, normalizeProject, openProjectDatabase, readProjects, saveProject, uid } from './projects.js';
 
 const $ = id => document.getElementById(id);
-const sketch = $('sketch');
-const drawing = $('drawing');
-const surface = $('plan-surface');
-const moduleForm = $('module-form');
+const plan = $('plan');
+const cabinetForm = $('cabinet-form');
+const annotationForm = $('annotation-form');
 const itemForm = $('item-form');
 const nameForm = $('name-form');
-const examplesSelect = $('example-select');
+const exampleById = new Map(examples.map(example => [example.id, example]));
 const projects = new Map();
+const fieldsWithCounts = ['width', 'depth', 'height', 'doors', 'drawers', 'shelves', 'handles', 'slide', 'pulloutSlide'];
 const units = { pc: 'pc', pair: 'pair', set: 'set', pack: 'pack' };
-const accessoryNames = [
-  '1 × 1 L bracket', '5/8″ screw', '25 mm screw', '30 mm screw', '36 mm screw',
-  '50 mm screw', '36 mm mirror screw', 'PVC corner', 'PVC middle', 'PVC leg',
-  'Aralite', 'Hetex', 'Microwave shelf bracket', 'PVC cutlery tray',
-];
 
 let db;
 let project;
-let tab = 'calculated';
-let moduleIndex;
-let moduleSeed;
-let itemIndex;
+let photo;
+let currentView = 'layout';
+let objectView = 'cabinet';
+let selected = '';
 let mode = '';
-let crop = null;
-let dragStart = null;
-let cabinetSelection;
-let activeScan;
-let hardwareCabinet = '';
+let drag;
+let scan;
+let cabinetEdit;
+let annotationEdit;
+let itemEdit;
+let filter = '';
 let toastTimer;
-
-function sample(key) {
-  const example = examples[key];
-  return {
-    key, name: example.name, modules: example.modules(), extras: [],
-    rules: structuredClone(initialRules), checked: false, image: '',
-  };
-}
-
-function openDatabase() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('kitchen-hardware-maker', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('projects', { keyPath: 'key' });
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-function savedProjects() {
-  return new Promise((resolve, reject) => {
-    const request = db.transaction('projects').objectStore('projects').getAll();
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-function persist() {
-  projects.set(project.key, project);
-  if (!db) return;
-  const transaction = db.transaction('projects', 'readwrite');
-  const key = project.key;
-  $('project-saved').textContent = 'Saving…';
-  transaction.oncomplete = () => {
-    if (project.key === key) $('project-saved').textContent = 'Saved locally';
-  };
-  transaction.onerror = () => notice('Could not save this project to your browser.');
-  transaction.objectStore('projects').put(project);
-}
-
-function switchProject(next) {
-  cancelScan();
-  project = next;
-  projects.set(next.key, next);
-  try { localStorage.setItem('hardware-active-project', next.key); } catch { /* Storage can be disabled. */ }
-  $('scan-result').hidden = true;
-  $('project-saved').textContent = '';
-  tab = 'calculated';
-  hardwareCabinet = '';
-  crop = null;
-  setMode('');
-  render();
-}
-
-function notice(message) {
-  window.clearTimeout(toastTimer);
-  $('toast').textContent = message;
-  $('toast').hidden = false;
-  toastTimer = window.setTimeout(() => { $('toast').hidden = true; }, 5500);
-}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -101,271 +37,375 @@ function node(tag, text, className) {
   return element;
 }
 
-function optionList(target, options, selected) {
-  target.replaceChildren(...Object.entries(options).map(([value, label]) => new Option(label, value)));
-  target.value = selected;
+function button(label, className, action) {
+  const element = node('button', label, className);
+  element.type = 'button';
+  element.addEventListener('click', action);
+  return element;
 }
 
-function button(text, className, action) {
-  const result = node('button', text, className);
-  result.type = 'button';
-  result.addEventListener('click', action);
-  return result;
+function options(control, choices, value) {
+  control.replaceChildren(...Object.entries(choices).map(([key, label]) => new Option(label, key)));
+  control.value = value;
 }
 
-function render() {
-  const isSample = Boolean(examples[project.key]);
-  optionList($('projects'), Object.fromEntries([...projects.values()].map(value => [value.key, value.name])), project.key);
-  $('project-name').textContent = project.name;
-  $('project-tag').textContent = isSample ? 'Sample project' : 'Client project';
-  $('layout-subtitle').textContent = isSample ? 'Sample redrawn from the hand sketch' : 'Scan the layout, then review each cabinet and its parts';
-  $('layout-tools').hidden = !project.image;
-  $('scan').hidden = !project.image;
-  drawing.hidden = Boolean(project.image);
-  sketch.hidden = !project.image;
-  if (project.image && sketch.getAttribute('src') !== project.image) sketch.src = project.image;
-  $('plan-scale').textContent = isSample ? 'Diagram is illustrative' : 'Uploaded sketch';
-  if (!project.image) drawSample(project.key);
-  renderModules();
-  renderTable();
-  renderCrop();
+function notice(text) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
 }
 
-function renderModules() {
-  const count = project.modules.filter(module => module.confirmed).length;
-  const all = project.modules.length;
-  $('review-count').textContent = count + ' of ' + all + ' cabinets reviewed';
-  $('review-progress').max = Math.max(1, all);
-  $('review-progress').value = count;
-  const pins = [];
-  const areas = [];
-  const rows = project.modules.map((module, index) => {
-    const edit = () => { if (!activeScan && !mode) editModule(index); };
-    if (module.area) {
-      const area = node('span', undefined, module.areaMarked ? 'cabinet-area marked' : 'cabinet-area');
-      positionBox(area, module.area);
-      areas.push(area);
-    }
-    if (Number.isFinite(module.x) && Number.isFinite(module.y)) {
-      const pin = button(module.id, 'pin' + (module.confirmed ? ' done' : ''), edit);
-      pin.style.left = Math.max(4, Math.min(96, module.x * 100)) + '%';
-      pin.style.top = Math.max(4, Math.min(96, module.y * 100)) + '%';
-      pin.title = (module.name || kinds[module.kind]) + (module.confirmed ? ' · Reviewed' : ' · Needs review');
-      pins.push(pin);
-    }
-    const row = button(undefined, 'module', edit);
-    const copy = node('span', undefined, 'module-copy');
-    const details = [kinds[module.kind]];
-    if (module.width) details.push(module.width + ' mm');
-    if (module.area) details.push('Area scanned');
-    else if (module.confidence !== undefined && !module.confirmed) details.push('Label found');
-    copy.append(node('strong', module.name || kinds[module.kind]), node('small', details.join(' · ')));
-    row.append(node('span', module.id, 'module-id'), copy,
-      node('span', module.confirmed ? 'Reviewed' : 'Review', 'badge ' + (module.confirmed ? 'reviewed' : 'pending')),
-      node('span', '›', 'chevron'));
-    return row;
+function persist(hardwareChanged = false) {
+  if (hardwareChanged) project.checked = false;
+  const key = project.key;
+  projects.set(key, project);
+  if (!db) return;
+  saveProject(db, project).catch(() => {
+    if (project.key === key) notice('Could not save locally. Save a project backup to keep these changes.');
   });
-  $('modules').replaceChildren(...(rows.length ? rows : [node('p', 'Scan the sketch or draw around a cabinet to read it.', 'empty')]));
-  $('plan-pins').replaceChildren(...pins);
-  $('cabinet-areas').replaceChildren(...areas);
 }
 
-function cabinetOptions(first) {
-  return { '': first, ...Object.fromEntries(project.modules.map(module => [module.id, module.id + ' · ' + (module.name || kinds[module.kind])])) };
+function setPhoto() {
+  photo = undefined;
+  if (!project.image) return;
+  const image = new Image();
+  image.onload = () => {
+    if (photo !== image) return;
+    if (!project.aspect || project.aspect === 1.5) project.aspect = image.naturalWidth / image.naturalHeight;
+    draw();
+  };
+  photo = image;
+  image.src = project.image;
 }
 
-function hardwareView() {
-  const modules = hardwareCabinet ? project.modules.filter(module => module.id === hardwareCabinet) : project.modules;
-  const extras = hardwareCabinet ? project.extras.filter(item => item.cabinetId === hardwareCabinet) : project.extras;
-  const items = assemble(modules, project.rules, extras);
-  const allReviewed = project.modules.length > 0 && project.modules.every(module => module.confirmed);
-  return { items, allReviewed, ready: allReviewed && project.checked };
-}
-
-function renderTable() {
-  const { items, allReviewed, ready } = hardwareView();
-  const ref = tab === 'reference' && examples[project.key];
-  optionList($('hardware-cabinet'), cabinetOptions('Whole project'), hardwareCabinet);
-  $('item-count').textContent = (ref ? ref.reference.length : items.length) + ' items';
-  $('hardware-status').textContent = ref ? 'Transcribed from the example sheet. Check uncertain quantities and units.'
-    : hardwareCabinet ? 'Calculated fittings and manual additions for ' + hardwareCabinet + '.'
-      : ready ? 'Cabinets and job-specific fittings reviewed.'
-      : 'Draft quantities update as cabinets and fittings are reviewed.';
-  $('hardware-tabs').hidden = !examples[project.key];
-  $('hardware-filter').hidden = Boolean(ref) || !project.modules.length;
-  $('completion-label').hidden = Boolean(ref) || Boolean(hardwareCabinet);
-  $('completion').checked = project.checked;
-  $('completion').disabled = !allReviewed;
-  $('export').disabled = Boolean(ref) || !items.length;
-  $('export').setAttribute('aria-label', hardwareCabinet ? 'Export ' + hardwareCabinet + ' CSV' : 'Export CSV');
-  $('calculated-tab').classList.toggle('active', !ref);
-  $('reference-tab').classList.toggle('active', Boolean(ref));
-  $('calculated-tab').setAttribute('aria-pressed', String(!ref));
-  $('reference-tab').setAttribute('aria-pressed', String(Boolean(ref)));
-  const headings = node('tr');
-  for (const title of ['Hardware item', 'Qty', 'Unit', ref ? 'Check against source' : 'Source', ...(ref ? [] : ['Status'])]) {
-    const cell = node('th', title);
-    cell.scope = 'col';
-    headings.append(cell);
-  }
-  $('hardware-head').replaceChildren(headings);
-  const rows = (ref ? ref.reference : items.map(item => [
-    item.item, item.quantity, item.unit, item.sources.join(', '), item.draftQuantity,
-  ])).map(([item, quantity, unit, source, draft]) => {
-    const row = node('tr');
-    const title = node('th', item);
-    title.scope = 'row';
-    row.append(title, node('td', quantity), node('td', unit), node('td', source ?? '—'));
-    if (!ref) {
-      const status = node('td');
-      status.append(node('span', draft ? draft + ' to review' : 'Reviewed', 'badge ' + (draft ? 'pending' : 'reviewed')));
-      row.append(status);
-    }
-    return row;
-  });
-  if (!rows.length) {
-    const row = node('tr');
-    const cell = node('td', 'Add cabinet details or a manual item to build the list.');
-    cell.colSpan = 5;
-    row.append(cell);
-    rows.push(row);
-  }
-  $('hardware-rows').replaceChildren(...rows);
-  const manual = project.extras.flatMap((item, index) => {
-    if (hardwareCabinet && item.cabinetId !== hardwareCabinet) return [];
-    const label = item.item + ' · ' + item.quantity + ' ' + item.unit + (item.cabinetId ? ' · ' + item.cabinetId : '');
-    return [button(label + ' ✎', 'button outline compact', () => editItem(index))];
-  });
-  $('manual-items').hidden = Boolean(ref) || !manual.length;
-  $('manual-rows').replaceChildren(...manual);
-}
-
-function changed() {
-  project.checked = false;
-  persist();
+function switchProject(next) {
+  scan?.abort();
+  scan = undefined;
+  updateScanButtons(false);
+  project = next;
+  projects.set(next.key, next);
+  try { localStorage.setItem('hardware-active-project', next.key); } catch { /* Data stays in the open workspace. */ }
+  currentView = 'layout';
+  objectView = 'cabinet';
+  selected = '';
+  filter = '';
+  $('underlay').checked = Boolean(project.image);
+  $('scan-status').hidden = true;
+  $('zoom').value = '100';
+  plan.style.width = '100%';
+  setPhoto();
+  setMode('');
   render();
 }
 
-function editModule(index, details) {
-  moduleIndex = index;
-  const base = index === undefined ? newModule(nextId()) : project.modules[index];
-  const defaults = newModule();
-  moduleSeed = { ...defaults, ...base, ...details };
-  const form = moduleForm.elements;
-  for (const field of Object.keys(defaults)) {
-    const control = form.namedItem(field);
-    if (!control) continue;
-    if (control.type === 'checkbox') control.checked = Boolean(moduleSeed[field]);
-    else control.value = moduleSeed[field] ?? defaults[field];
+function setTab(id, active) {
+  $(id).classList.toggle('active', active);
+  $(id).setAttribute('aria-pressed', String(active));
+}
+
+function render() {
+  const sample = exampleById.get(project.sample);
+  $('project-type').textContent = sample ? 'Example project' : 'Kitchen project';
+  $('project-title').textContent = project.name;
+  $('project-meta').textContent = project.modules.length + ' cabinets · ' + project.annotations.length + ' measurements and notes' +
+    (sample ? ' · ' + sample.subtitle : '');
+  const links = [...projects.values()].map(item => {
+    const link = button(item.name, 'project-link' + (item.key === project.key ? ' active' : ''), () => switchProject(item));
+    link.title = item.name;
+    if (item.key === project.key) link.setAttribute('aria-current', 'true');
+    return link;
+  });
+  $('project-list').replaceChildren(...links);
+  $('reference-tab').hidden = !sample;
+  for (const view of ['layout', 'hardware', 'reference']) {
+    $(view).hidden = currentView !== view;
+    setTab(view + '-tab', currentView === view);
   }
-  $('module-dialog-title').textContent = index === undefined ? 'Add cabinet' : 'Review ' + moduleSeed.id;
-  $('module-error').hidden = true;
-  $('delete-module').hidden = index === undefined;
-  $('cabinet-scan-actions').hidden = !project.image;
-  $('rescan-cabinet').hidden = !moduleSeed.area;
-  renderCabinetEvidence(moduleSeed.ocr);
-  renderCabinetHardware();
-  $('module-dialog').showModal();
+  $('underlay-label').hidden = !project.image;
+  $('language-label').hidden = !project.image;
+  $('language').value = project.language || 'eng';
+  for (const id of ['convert', 'rescan', 'rotate']) $(id).hidden = !project.image;
+  $('plan-scale').textContent = project.image ? 'Editable trace of the sketch' : 'Dimensions shown in mm';
+  renderObjects();
+  draw();
+  if (currentView === 'hardware') renderHardware();
+  if (currentView === 'reference' && sample) renderComparison(sample);
 }
 
-function renderCabinetEvidence(ocr) {
-  $('cabinet-evidence').hidden = !ocr;
-  if (!ocr) return;
-  $('cabinet-readings').textContent = ocr.readings.length
-    ? ocr.readings.join(' · ')
-    : 'No hardware details read. Check the drawing and fill in the cabinet details below.';
-  $('cabinet-warnings').replaceChildren(...ocr.warnings.map(warning => node('li', warning)));
-  $('cabinet-warnings').hidden = !ocr.warnings.length;
-  $('cabinet-text-lines').replaceChildren(...ocr.evidence.map(text => node('li', text)));
-  $('cabinet-text').hidden = !ocr.evidence.length;
-  $('cabinet-text').open = false;
+function draw() {
+  drawPlan(plan, project, {
+    photo, selected, showSketch: $('underlay').checked,
+    selectionBox: drag?.box,
+  });
 }
 
-function renderCabinetHardware() {
-  const cabinet = readModuleForm();
-  const previousId = moduleIndex === undefined ? null : project.modules[moduleIndex].id;
-  const extras = previousId ? project.extras.filter(item => item.cabinetId === previousId) : [];
-  const items = assemble([cabinet], project.rules, extras);
+function renderObjects() {
+  const reviewed = project.modules.filter(cabinet => cabinet.confirmed).length;
+  $('layout-progress').textContent = reviewed + ' of ' + project.modules.length + ' cabinets checked';
+  setTab('cabinet-objects', objectView === 'cabinet');
+  setTab('annotation-objects', objectView === 'annotation');
+  const objects = objectView === 'cabinet' ? project.modules : project.annotations;
+  const rows = objects.map(object => {
+    const cabinet = objectView === 'cabinet';
+    const label = cabinet ? object.name || kinds[object.kind] : object.text;
+    const description = cabinet ? [object.width && 'W ' + object.width, object.depth && 'D ' + object.depth,
+      object.height && 'H ' + object.height].filter(Boolean).join(' · ') || 'Dimensions to check'
+      : object.kind === 'dimension' ? 'Dimension' : 'Note';
+    const review = cabinet ? object.confirmed : object.reviewed;
+    const row = button(undefined, 'object' + (object.id === selected ? ' selected' : ''), () => {
+      if (scan) return;
+      selected = object.id;
+      renderObjects();
+      draw();
+      if (cabinet) editCabinet(object);
+      else editAnnotation(object);
+    });
+    const copy = node('span');
+    copy.append(node('strong', label), node('small', description));
+    row.append(node('span', cabinet ? object.id : object.kind === 'dimension' ? '↔' : '¶', 'object-code'),
+      copy, node('span', review ? 'Checked' : 'Review', 'badge ' + (review ? 'reviewed' : 'draft')));
+    return row;
+  });
+  if (!rows.length) rows.push(node('p', objectView === 'cabinet'
+    ? 'Draw a cabinet or import a sketch.'
+    : 'Use Add annotation to place a note or measurement.', 'empty'));
+  $('object-list').replaceChildren(...rows);
+}
+
+function chooseView(view) {
+  currentView = view;
+  setMode('');
+  render();
+}
+
+function cabinetOptions(first) {
+  return { '': first, ...Object.fromEntries(project.modules.map(cabinet => [
+    cabinet.id, cabinet.id + ' · ' + (cabinet.name || kinds[cabinet.kind]),
+  ])) };
+}
+
+function calculation() {
+  const modules = filter ? project.modules.filter(cabinet => cabinet.id === filter) : project.modules;
+  const extras = filter ? project.extras.filter(item => item.cabinetId === filter) : project.extras;
+  const allChecked = project.modules.length > 0 && project.modules.every(cabinet => cabinet.confirmed);
+  return { items: assemble(modules, project.rules, extras), allChecked, ready: allChecked && project.checked };
+}
+
+function tableRow(heading, values) {
+  const row = node('tr');
+  const name = node('th', heading);
+  name.scope = 'row';
+  row.append(name);
+  for (const value of values) {
+    const cell = node('td');
+    cell.append(value instanceof Node ? value : String(value));
+    row.append(cell);
+  }
+  return row;
+}
+
+function renderHardware() {
+  const { items, allChecked, ready } = calculation();
+  $('list-status').textContent = (ready ? 'Reviewed list' : 'Draft list') + ' · ' +
+    (filter || 'Whole project') + ' · ' + items.length + ' item types';
+  options($('cabinet-filter'), cabinetOptions('Whole project'), filter);
+  $('check-order-label').hidden = Boolean(filter);
+  $('check-order').disabled = !allChecked;
+  $('check-order').checked = project.checked;
+  $('export-csv').disabled = !items.length;
+  const rows = items.map(item => tableRow(item.item, [
+    item.quantity, item.unit, item.sources.join(', '),
+    node('span', item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked',
+      'badge ' + (item.draftQuantity ? 'draft' : 'reviewed')),
+  ]));
+  if (!rows.length) rows.push(tableRow('No hardware yet', ['—', '—', 'Enter cabinet fittings or add an item.', '']));
+  $('hardware-rows').replaceChildren(...rows);
+  const manual = project.extras.flatMap((item, index) => filter && item.cabinetId !== filter ? []
+    : [button(item.item + ' · ' + item.quantity + ' ' + item.unit, 'button outline compact', () => editItem(index))]);
+  $('manual-entries').hidden = !manual.length;
+  $('manual-rows').replaceChildren(...manual);
+}
+
+function renderComparison(example) {
+  $('example-note').textContent = example.note;
+  const calculated = assemble(project.modules, project.rules, project.extras);
+  const rows = example.reference.map(([item, quantity, unit, remark]) => {
+    const candidate = calculated.find(entry => entry.item.toLowerCase() === item.toLowerCase() && entry.unit === unit);
+    const compare = candidate && candidate.quantity !== quantity ? 'Check quantity against the sheet.' : '';
+    const note = [remark, !unit ? 'Verify unit on the sheet.' : '', compare].filter(Boolean).join(' ');
+    return tableRow(item, [quantity, unit || 'Review', candidate?.quantity ?? '—', note || '—']);
+  });
+  $('comparison-rows').replaceChildren(...rows);
+}
+
+function fileName(extension, suffix = '') {
+  const stem = project.name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'Kitchen';
+  return stem + suffix + extension;
+}
+
+function download(data, name) {
+  const url = URL.createObjectURL(data);
+  const link = node('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+function editCabinet(cabinet) {
+  cabinetEdit = { id: project.modules.includes(cabinet) ? cabinet.id : '', cabinet: { ...cabinet } };
+  for (const key of Object.keys(newModule())) {
+    const control = cabinetForm.elements.namedItem(key);
+    if (!control) continue;
+    if (control.type === 'checkbox') control.checked = Boolean(cabinet[key]);
+    else control.value = cabinet[key] ?? '';
+  }
+  $('cabinet-title').textContent = (cabinetEdit.id ? 'Edit ' : 'Add ') + cabinet.id;
+  $('remove-cabinet').hidden = !cabinetEdit.id;
+  $('cabinet-error').hidden = true;
+  $('cabinet-evidence').hidden = !cabinet.ocr;
+  $('ocr-readings').textContent = cabinet.ocr?.readings.join(' · ') || 'Check the parts and dimensions on the sketch.';
+  $('ocr-warnings').replaceChildren(...(cabinet.ocr?.warnings ?? []).map(warning => node('li', warning)));
+  $('ocr-warnings').hidden = !cabinet.ocr?.warnings.length;
+  $('ocr-text').replaceChildren(...(cabinet.ocr?.evidence ?? []).map(line => node('li', line)));
+  $('ocr-details').hidden = !cabinet.ocr?.evidence.length;
+  $('ocr-details').open = false;
+  previewCabinetParts();
+  $('cabinet-dialog').showModal();
+}
+
+function cabinetFromForm(form) {
+  const cabinet = { ...cabinetEdit.cabinet };
+  for (const [key, raw] of form) {
+    const value = raw.trim();
+    cabinet[key] = fieldsWithCounts.includes(key) && value ? Number(value) : value;
+  }
+  cabinet.id = cabinet.id.toUpperCase();
+  for (const key of ['microwave', 'basket']) cabinet[key] = form.has(key);
+  return cabinet;
+}
+
+function previewCabinetParts() {
+  const cabinet = cabinetFromForm(new FormData(cabinetForm));
+  const items = assemble([cabinet], project.rules, project.extras.filter(item => item.cabinetId === cabinetEdit.id && cabinetEdit.id));
   const missing = missingDetails(cabinet);
   $('cabinet-missing').textContent = missing.length ? 'Still needed: ' + missing.join(', ') + '.'
-    : items.length ? 'Check these quantities before confirming.' : 'No fittings selected for this cabinet.';
+    : items.length ? 'Confirm your choices before ordering.' : 'No fittings selected.';
   $('cabinet-parts').replaceChildren(...items.map(item => node('li', item.item + ' · ' + item.quantity + ' ' + item.unit)));
 }
 
-function nextId() {
-  const ids = new Set(project.modules.map(module => module.id.toUpperCase()));
-  let next = 1;
-  while (ids.has('C-' + next)) next++;
-  return 'C-' + next;
-}
-
-function readModuleForm() {
-  const form = new FormData(moduleForm);
-  const module = { ...moduleSeed };
-  for (const [name, raw] of form) {
-    const value = raw.trim();
-    module[name] = ['width', 'depth', 'doors', 'drawers', 'shelves', 'handles', 'slide', 'pulloutSlide'].includes(name) && value
-      ? Number(value) : value;
-  }
-  for (const name of ['microwave', 'basket']) module[name] = form.has(name);
-  module.id = module.id.toUpperCase();
-  return module;
-}
-
-moduleForm.addEventListener('input', renderCabinetHardware);
-moduleForm.addEventListener('submit', event => {
+cabinetForm.addEventListener('input', previewCabinetParts);
+cabinetForm.addEventListener('submit', event => {
   event.preventDefault();
-  const module = readModuleForm();
-  module.confirmed = event.submitter?.value === 'reviewed';
-  const invalid = !module.id || project.modules.some((entry, index) =>
-    index !== moduleIndex && entry.id.toUpperCase() === module.id);
-  const missing = missingDetails(module);
-  const badSize = ['basketSize', 'pulloutSize'].some(name => module[name] && !basketDimensions(module[name]));
-  const message = invalid ? 'Enter a unique cabinet ID.'
-    : badSize ? 'Enter the size as width × depth in inches, for example 17 × 20.'
-      : module.confirmed && missing.length ? 'Confirm these details first. ' + missing.join(', ') + '.' : '';
+  const cabinet = cabinetFromForm(new FormData(cabinetForm));
+  cabinet.confirmed = event.submitter?.value === 'confirmed';
+  const duplicate = project.modules.some(entry => entry.id === cabinet.id && entry.id !== cabinetEdit.id);
+  let message = !cabinet.id || duplicate ? 'Enter a unique cabinet ID.' : '';
+  const invalidSize = ['basketSize', 'pulloutSize'].some(field => cabinet[field] && !basketDimensions(cabinet[field]));
+  if (!message && invalidSize) message = 'Enter size as width × depth in inches, such as 17 × 20.';
+  const missing = missingDetails(cabinet);
+  if (!message && cabinet.confirmed && missing.length) message = 'Check ' + missing.join(', ') + ' before confirming.';
   if (message) {
-    $('module-error').textContent = message;
-    $('module-error').hidden = false;
+    $('cabinet-error').hidden = false;
+    $('cabinet-error').textContent = message;
     return;
   }
-  if (moduleIndex === undefined) project.modules.push(module);
+  const index = project.modules.findIndex(entry => entry.id === cabinetEdit.id);
+  if (index === -1) project.modules.push(cabinet);
   else {
-    const originalId = project.modules[moduleIndex].id;
-    for (const item of project.extras) {
-      if (item.cabinetId === originalId) item.cabinetId = module.id;
+    project.modules[index] = cabinet;
+    for (const item of [...project.extras, ...project.annotations]) {
+      if (item.cabinetId === cabinetEdit.id) item.cabinetId = cabinet.id;
     }
-    if (hardwareCabinet === originalId) hardwareCabinet = module.id;
-    project.modules[moduleIndex] = module;
+    if (filter === cabinetEdit.id) filter = cabinet.id;
   }
-  $('module-dialog').close();
-  changed();
+  selected = cabinet.id;
+  $('cabinet-dialog').close();
+  persist(true);
+  render();
 });
 
-$('delete-module').addEventListener('click', () => {
-  if (moduleIndex === undefined) return;
-  const id = project.modules[moduleIndex].id;
-  let moved = false;
-  for (const item of project.extras) {
-    if (item.cabinetId === id) {
-      item.cabinetId = '';
-      moved = true;
-    }
+$('remove-cabinet').addEventListener('click', () => {
+  project.modules = project.modules.filter(cabinet => cabinet.id !== cabinetEdit.id);
+  for (const entry of [...project.extras, ...project.annotations]) {
+    if (entry.cabinetId === cabinetEdit.id) entry.cabinetId = '';
   }
-  if (moved) notice('Manual items for ' + id + ' moved to the whole-project list.');
-  if (hardwareCabinet === id) hardwareCabinet = '';
-  project.modules.splice(moduleIndex, 1);
-  $('module-dialog').close();
-  changed();
+  if (filter === cabinetEdit.id) filter = '';
+  selected = '';
+  $('cabinet-dialog').close();
+  persist(true);
+  render();
+});
+
+function editAnnotation(annotation) {
+  annotationEdit = { annotation: { ...annotation }, exists: project.annotations.includes(annotation) };
+  const form = annotationForm.elements;
+  form.namedItem('text').value = annotation.text;
+  form.namedItem('kind').value = annotation.kind;
+  form.namedItem('vertical').checked = Boolean(annotation.vertical);
+  form.namedItem('reviewed').checked = Boolean(annotation.reviewed);
+  form.namedItem('field').value = annotation.field || 'width';
+  options($('measurement-cabinet'), cabinetOptions('Keep as an annotation'), annotation.cabinetId || '');
+  $('annotation-error').hidden = true;
+  $('remove-annotation').hidden = !annotationEdit.exists;
+  annotationLinkControls();
+  $('annotation-dialog').showModal();
+}
+
+function annotationLinkControls() {
+  const dimension = annotationForm.elements.namedItem('kind').value === 'dimension';
+  for (const field of ['vertical', 'cabinetId', 'field']) {
+    annotationForm.elements.namedItem(field).disabled = !dimension;
+  }
+}
+
+annotationForm.elements.namedItem('kind').addEventListener('change', annotationLinkControls);
+annotationForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const data = new FormData(annotationForm);
+  const text = data.get('text').trim();
+  if (!text) return;
+  const item = {
+    ...annotationEdit.annotation, text, kind: data.get('kind'), vertical: data.has('vertical'),
+    reviewed: data.has('reviewed'), cabinetId: data.get('cabinetId') || '', field: data.get('field') || 'width',
+  };
+  let changed = false;
+  const cabinet = project.modules.find(entry => entry.id === item.cabinetId);
+  if (cabinet) {
+    const measurement = /^\s*(\d{1,5})\s*(?:mm)?\s*$/i.exec(text);
+    if (!measurement || Number(measurement[1]) === 0 || Number(measurement[1]) > 15000) {
+      $('annotation-error').hidden = false;
+      $('annotation-error').textContent = 'To apply a dimension to a cabinet, enter one millimetre value, such as 600 mm.';
+      return;
+    }
+    const value = Number(measurement[1]);
+    changed = cabinet[item.field] !== value;
+    cabinet[item.field] = value;
+    if (changed) cabinet.confirmed = false;
+  }
+  if (annotationEdit.exists) project.annotations = project.annotations.map(note => note.id === item.id ? item : note);
+  else project.annotations.push(item);
+  selected = item.id;
+  $('annotation-dialog').close();
+  persist(changed);
+  render();
+});
+
+$('remove-annotation').addEventListener('click', () => {
+  project.annotations = project.annotations.filter(note => note.id !== annotationEdit.annotation.id);
+  selected = '';
+  $('annotation-dialog').close();
+  persist();
+  render();
 });
 
 function editItem(index) {
-  itemIndex = index;
-  const extra = project.extras[index] ?? { item: '', quantity: 1, unit: 'pc' };
-  optionList($('item-cabinet'), cabinetOptions('Whole project'), extra.cabinetId ?? (index === undefined ? hardwareCabinet : ''));
+  itemEdit = index;
+  const extra = project.extras[index] ?? { item: '', quantity: 1, unit: 'pc', cabinetId: filter };
   for (const key of ['item', 'quantity', 'unit']) itemForm.elements.namedItem(key).value = extra[key];
-  $('item-dialog-title').textContent = index === undefined ? 'Add hardware item' : 'Edit hardware item';
-  $('delete-item').hidden = index === undefined;
+  options($('item-cabinet'), cabinetOptions('Whole project'), extra.cabinetId || '');
+  $('remove-item').hidden = index === undefined;
   $('item-dialog').showModal();
 }
 
@@ -374,482 +414,315 @@ itemForm.addEventListener('submit', event => {
   const data = new FormData(itemForm);
   const item = data.get('item').trim();
   if (!item) return;
-  const extra = { item, quantity: Number(data.get('quantity')), unit: data.get('unit'), cabinetId: data.get('cabinetId') };
-  if (itemIndex === undefined) project.extras.push(extra);
-  else project.extras[itemIndex] = extra;
+  const entry = { item, quantity: Number(data.get('quantity')), unit: data.get('unit'), cabinetId: data.get('cabinetId') };
+  if (itemEdit === undefined) project.extras.push(entry);
+  else project.extras[itemEdit] = entry;
   $('item-dialog').close();
-  tab = 'calculated';
-  changed();
+  persist(true);
+  renderHardware();
 });
 
-$('delete-item').addEventListener('click', () => {
-  if (itemIndex === undefined) return;
-  project.extras.splice(itemIndex, 1);
+$('remove-item').addEventListener('click', () => {
+  project.extras.splice(itemEdit, 1);
   $('item-dialog').close();
-  changed();
+  persist(true);
+  renderHardware();
 });
 
-function ruleField(label, control, name) {
-  const field = node('label', label);
-  control.name = name;
-  field.append(control);
-  return field;
-}
-
-function ruleRow(rule = { source: 'modules', item: '', unit: 'pc', rate: 1 }) {
+function addRuleRow(rule = { source: 'modules', item: '', unit: 'pc', rate: 1 }) {
   const row = node('div', undefined, 'rule-row');
   const source = node('select');
-  optionList(source, sources, rule.source);
+  options(source, sources, rule.source);
   const item = node('input');
-  item.value = rule.item;
   item.required = true;
   item.maxLength = 120;
+  item.value = rule.item;
   const unit = node('select');
-  optionList(unit, units, rule.unit);
+  options(unit, units, rule.unit);
   const rate = node('input');
   rate.type = 'number';
+  rate.required = true;
   rate.min = '1';
   rate.max = '1000';
-  rate.required = true;
   rate.value = rule.rate;
+  for (const [key, title, control] of [['source', 'Per', source], ['item', 'Item', item], ['unit', 'Unit', unit], ['rate', 'Qty', rate]]) {
+    control.name = key;
+    const label = node('label', title);
+    label.append(control);
+    row.append(label);
+  }
   const remove = button('×', 'icon-button', () => row.remove());
   remove.setAttribute('aria-label', 'Remove rule');
-  row.append(ruleField('Per', source, 'source'), ruleField('Hardware item', item, 'item'),
-    ruleField('Unit', unit, 'unit'), ruleField('Qty', rate, 'rate'), remove);
-  return row;
+  row.append(remove);
+  $('rules-list').append(row);
 }
 
-$('rules-button').addEventListener('click', () => {
-  $('rule-rows').replaceChildren(...project.rules.map(ruleRow));
-  $('rules-dialog').showModal();
-});
-$('add-rule').addEventListener('click', () => {
-  const row = ruleRow();
-  $('rule-rows').append(row);
-  row.querySelector('input').focus();
-});
-$('rules-form').addEventListener('submit', event => {
-  event.preventDefault();
-  project.rules = [...$('rule-rows').children].map(row => {
-    const value = name => row.querySelector('[name="' + name + '"]').value;
-    return { source: value('source'), item: value('item').trim(), unit: value('unit'), rate: Number(value('rate')) };
-  }).filter(rule => rule.item);
-  $('rules-dialog').close();
-  changed();
-});
+const modeText = {
+  cabinet: 'Drag around a cabinet, then enter its measurements and fittings.',
+  annotation: 'Click where the measurement or note belongs.',
+  rescan: 'Drag around one cabinet or its writing to read that area again.',
+};
 
-function saveCsv() {
-  const { items, ready } = hardwareView();
-  if (!items.length) return;
-  const data = new Blob(['\uFEFF', exportRows(items, project.name, ready)], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(data);
-  const link = node('a');
-  link.href = url;
-  const label = [project.name, hardwareCabinet].filter(Boolean).join(' ');
-  const name = label.trim().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'kitchen';
-  link.download = name + (ready ? '-hardware.csv' : '-hardware-draft.csv');
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  notice(ready ? 'Reviewed hardware list exported.' : 'Draft CSV exported with unconfirmed quantities marked.');
-}
-
-function toCanvas(source, angle = 0) {
-  const ratio = Math.min(1, 2000 / Math.max(source.naturalWidth, source.naturalHeight));
-  const width = Math.max(1, Math.round(source.naturalWidth * ratio));
-  const height = Math.max(1, Math.round(source.naturalHeight * ratio));
-  const canvas = node('canvas');
-  [canvas.width, canvas.height] = angle ? [height, width] : [width, height];
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (angle) {
-    ctx.translate(height, 0);
-    ctx.rotate(Math.PI / 2);
+function setMode(next) {
+  mode = next;
+  drag = undefined;
+  plan.classList.toggle('editing', Boolean(mode));
+  for (const [id, current] of [['draw-cabinet', 'cabinet'], ['place-note', 'annotation'], ['rescan', 'rescan']]) {
+    $(id).setAttribute('aria-pressed', String(mode === current));
   }
-  ctx.drawImage(source, 0, 0, width, height);
-  return canvas;
+  $('plan-help').textContent = modeText[mode] || 'Drag to move. Double-click to edit. Use the corner grip to resize a cabinet.';
+}
+
+function pointer(event) {
+  const rect = plan.getBoundingClientRect();
+  const limit = value => Math.max(0, Math.min(1, value));
+  return { x: limit((event.clientX - rect.left) / rect.width), y: limit((event.clientY - rect.top) / rect.height) };
+}
+
+function dragArea(a, b) {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+}
+
+const contained = (value, size) => Math.max(0, Math.min(1 - size, value));
+
+plan.addEventListener('pointerdown', event => {
+  if (scan || event.button !== 0 || !event.isPrimary) return;
+  const point = pointer(event);
+  if (mode === 'annotation') {
+    setMode('');
+    editAnnotation({ id: uid(), text: '', kind: 'note', reviewed: false, ...point });
+    return;
+  }
+  if (mode === 'cabinet' || mode === 'rescan') {
+    drag = { start: point };
+  } else {
+    const sizeTarget = project.modules.find(cabinet => cabinet.id === selected);
+    const size = sizeTarget && areaOf(sizeTarget);
+    if (size && Math.abs(size.x + size.w - point.x) < .018 && Math.abs(size.y + size.h - point.y) < .018) {
+      drag = { start: point, resize: true, object: sizeTarget, area: { ...size } };
+    } else {
+      const target = hitObject(project, point);
+      selected = target?.object.id || '';
+      if (target) {
+        objectView = target.kind;
+        drag = { start: point, object: target.object,
+          area: target.kind === 'cabinet' ? { ...areaOf(target.object) } : undefined,
+          position: { x: target.object.x, y: target.object.y } };
+      }
+    }
+    renderObjects();
+  }
+  if (drag) plan.setPointerCapture(event.pointerId);
+  draw();
+});
+
+plan.addEventListener('pointermove', event => {
+  if (!drag) return;
+  const point = pointer(event);
+  const dx = point.x - drag.start.x;
+  const dy = point.y - drag.start.y;
+  if (mode === 'cabinet' || mode === 'rescan') {
+    drag.box = dragArea(drag.start, point);
+  } else if (drag.object && (drag.moved || Math.abs(dx) + Math.abs(dy) > .006)) {
+    drag.moved = true;
+    if (drag.area) {
+      const { x, y, w, h } = drag.area;
+      drag.object.area = drag.resize
+        ? { x, y, w: Math.max(.026, Math.min(1 - x, w + dx)), h: Math.max(.026, Math.min(1 - y, h + dy)) }
+        : { x: contained(x + dx, w), y: contained(y + dy, h), w, h };
+    } else {
+      drag.object.x = contained(drag.position.x + dx, .01);
+      drag.object.y = contained(drag.position.y + dy, .01);
+    }
+  }
+  draw();
+});
+
+plan.addEventListener('pointerup', event => {
+  if (!drag) return;
+  const start = drag.start;
+  const moved = drag.moved;
+  const action = mode;
+  drag = undefined;
+  if (action === 'cabinet' || action === 'rescan') {
+    const area = dragArea(start, pointer(event));
+    if (area.w > .025 && area.h > .025) {
+      setMode('');
+      if (action === 'cabinet') {
+        editCabinet({ ...newModule(nextCabinetId(project.modules)), area });
+      } else {
+        const chosen = project.modules.find(cabinet => cabinet.id === selected);
+        const insideChosen = chosen && hitObject(project, { x: area.x + area.w / 2, y: area.y + area.h / 2 })?.object === chosen;
+        scanSketch(area, insideChosen ? chosen.id : '');
+      }
+    }
+  } else if (moved) {
+    persist();
+  }
+  draw();
+});
+
+plan.addEventListener('pointercancel', () => {
+  if (drag?.moved) persist();
+  setMode('');
+  draw();
+});
+
+plan.addEventListener('dblclick', event => {
+  if (mode || scan) return;
+  const target = hitObject(project, pointer(event));
+  if (!target) return;
+  if (target.kind === 'cabinet') editCabinet(target.object);
+  else editAnnotation(target.object);
+});
+
+function updateScanButtons(busy) {
+  for (const id of ['convert', 'draw-cabinet', 'place-note', 'rescan', 'rotate']) $(id).disabled = busy;
+}
+
+async function scanSketch(area = wholePlan, cabinetId = '') {
+  if (scan || !photo) return;
+  const job = new AbortController();
+  const active = project;
+  scan = job;
+  updateScanButtons(true);
+  $('scan-status').hidden = false;
+  const status = text => { if (!job.signal.aborted) $('scan-status').textContent = text; };
+  status(area === wholePlan ? 'Reading cabinet labels and sketch writing…' : 'Reading the selected area…');
+  try {
+    await photo.decode();
+    job.signal.throwIfAborted();
+    project.aspect = photo.naturalWidth / photo.naturalHeight;
+    const result = await convertPhoto(photo, active, job.signal, status, area, cabinetId);
+    job.signal.throwIfAborted();
+    const found = result.annotations.length - project.annotations.length;
+    project.modules = result.modules;
+    project.annotations = result.annotations;
+    $('underlay').checked = !project.modules.length && !project.annotations.length;
+    persist(true);
+    render();
+    status(result.message || (
+      result.added + ' cabinet' + (result.added === 1 ? '' : 's') + ' added · ' + found +
+      ' measurements or notes placed. Toggle the original sketch to check the reading.'
+    ));
+  } catch (error) {
+    status(error.message || 'Could not read the photo. Try selecting a smaller area.');
+  } finally {
+    if (scan === job) {
+      scan = undefined;
+      updateScanButtons(false);
+    }
+  }
 }
 
 async function importSketch(file) {
   if (!file) return;
   const url = URL.createObjectURL(file);
   try {
-    const image = new Image();
-    image.src = url;
-    await image.decode();
-    const name = file.name.replace(/\.[^.]+$/, '').slice(0, 120) || 'Client kitchen';
-    switchProject({
-      key: crypto.randomUUID?.() ?? 'client-' + Date.now(), name, rules: structuredClone(project.rules),
-      image: toCanvas(image).toDataURL('image/jpeg', .9), modules: [], extras: [], checked: false,
-    });
+    const source = new Image();
+    source.src = url;
+    await source.decode();
+    const ratio = Math.min(1, 2400 / Math.max(source.naturalWidth, source.naturalHeight));
+    const canvas = node('canvas');
+    canvas.width = Math.max(1, Math.round(source.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(source.naturalHeight * ratio));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    const filename = file.name.replace(/\.[^.]+$/, '').slice(0, 120);
+    const newProject = emptyProject(filename || 'Kitchen sketch', project.rules);
+    newProject.language = project.language || 'eng';
+    newProject.image = canvas.toDataURL('image/jpeg', .91);
+    newProject.aspect = canvas.width / canvas.height;
+    switchProject(newProject);
     persist();
-    await scan();
+    await scanSketch();
   } catch {
-    notice('Could not open that image. Try a JPG, PNG, WebP or BMP file.');
+    notice('Could not open the sketch. Choose a JPG, PNG, WebP or BMP image.');
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-function setMode(next) {
-  mode = next;
-  dragStart = null;
-  cabinetSelection = undefined;
-  surface.classList.toggle('editing', Boolean(mode));
-  $('mark').setAttribute('aria-pressed', String(mode === 'mark'));
-  $('crop').setAttribute('aria-pressed', String(mode === 'crop'));
-  $('scan-cabinet').setAttribute('aria-pressed', String(mode === 'cabinet'));
-}
-
-function surfacePoint(event) {
-  const rect = surface.getBoundingClientRect();
-  return {
-    x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-    y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-  };
-}
-
-function cropBetween(start, end) {
-  return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
-    w: Math.abs(start.x - end.x), h: Math.abs(start.y - end.y) };
-}
-
-function renderCrop(active = crop) {
-  $('crop-box').hidden = !active;
-  $('clear-crop').hidden = !crop;
-  if (!active) return;
-  positionBox($('crop-box'), active);
-}
-
-function positionBox(element, area) {
-  element.style.left = area.x * 100 + '%';
-  element.style.top = area.y * 100 + '%';
-  element.style.width = area.w * 100 + '%';
-  element.style.height = area.h * 100 + '%';
-}
-
-surface.addEventListener('pointerdown', event => {
-  if (!mode || !event.isPrimary || event.button !== 0) return;
-  event.preventDefault();
-  dragStart = surfacePoint(event);
-  surface.setPointerCapture(event.pointerId);
-});
-surface.addEventListener('pointermove', event => {
-  if (dragStart && mode !== 'mark') renderCrop(cropBetween(dragStart, surfacePoint(event)));
-});
-surface.addEventListener('pointerup', event => {
-  if (!dragStart) return;
-  const point = surfacePoint(event);
-  if (mode === 'mark') {
-    setMode('');
-    editModule(undefined, point);
-  } else {
-    const selected = cropBetween(dragStart, point);
-    if (selected.w > .02 && selected.h > .02) {
-      const cabinet = mode === 'cabinet';
-      const target = cabinetSelection;
-      setMode('');
-      if (cabinet) {
-        scanCabinet(selected, target, true);
-      } else {
-        crop = selected;
-        notice('Scan area selected.');
-      }
-    } else {
-      dragStart = null;
-    }
-    renderCrop();
-  }
-});
-surface.addEventListener('pointercancel', () => {
-  setMode('');
-  renderCrop();
-});
-
-function scanCanvas(source, area, focused = false) {
-  const canvas = node('canvas');
-  const width = source.width * area.w;
-  const height = source.height * area.h;
-  const scale = focused ? Math.min(3, 2000 / Math.max(width, height), Math.max(1, 500 / Math.min(width, height))) : 1;
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const context = canvas.getContext('2d');
-  context.filter = 'grayscale(1) contrast(1.32)';
-  context.drawImage(source, area.x * source.width, area.y * source.height,
-    width, height, 0, 0, canvas.width, canvas.height);
-  return canvas;
-}
-
-function updateScannerControls() {
-  for (const id of ['scan', 'scan-cabinet', 'mark', 'crop', 'rotate', 'add-module']) {
-    $(id).disabled = Boolean(activeScan);
-  }
-  $('scan').textContent = activeScan ? 'Scanning…' : '⌖  Scan sketch';
-}
-
-function cancelScan() {
-  activeScan?.abort();
-  activeScan = undefined;
-  updateScannerControls();
-}
-
-async function runScan(message, work) {
-  if (!project.image || activeScan) return;
-  const controller = new AbortController();
-  const { signal } = controller;
-  activeScan = controller;
-  updateScannerControls();
-  $('scan-result').hidden = false;
-  $('scan-notes').hidden = true;
-  $('scan-message').textContent = message;
+async function rotatePhoto() {
+  const current = project;
   try {
-    await sketch.decode();
-    signal.throwIfAborted();
-    const source = toCanvas(sketch);
-    const result = await withScanner(signal, read => work(source, read, signal));
-    signal.throwIfAborted();
-    return result;
-  } catch (error) {
-    if (!signal.aborted) $('scan-message').textContent = error.message || 'The sketch could not be read. Try scanning one cabinet.';
-  } finally {
-    if (activeScan === controller) {
-      activeScan = undefined;
-      updateScannerControls();
+    await photo.decode();
+    if (project !== current) return;
+    const canvas = node('canvas');
+    canvas.width = photo.naturalHeight;
+    canvas.height = photo.naturalWidth;
+    const ctx = canvas.getContext('2d');
+    ctx.translate(canvas.width, 0);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(photo, 0, 0);
+    for (const cabinet of project.modules) {
+      const { x, y, w, h } = areaOf(cabinet);
+      cabinet.area = { x: 1 - y - h, y: x, w: h, h: w };
     }
-  }
-}
-
-async function readArea(source, area, read, id, tryAnotherMode = false) {
-  const image = scanCanvas(source, area, true);
-  const result = readCabinet(await read(image), id);
-  const fieldsRead = Object.keys(result.details).length;
-  if (tryAnotherMode && fieldsRead <= 1 && !result.warnings.length) {
-    const alternate = readCabinet(await read(image, '6', true), id ?? result.id);
-    if (Object.keys(alternate.details).length > fieldsRead && !alternate.warnings.length) {
-      return { ...alternate, id: alternate.id ?? result.id };
+    for (const note of project.annotations) {
+      [note.x, note.y] = [1 - note.y, note.x];
+      if (note.kind === 'dimension') note.vertical = !note.vertical;
     }
-  }
-  return result;
-}
-
-function showScanText(lines) {
-  $('scan-lines').replaceChildren(...lines.map(line => node('li', line.text + ' · ' + line.confidence + '%')));
-  $('scan-notes').hidden = !lines.length;
-  $('scan-notes').open = false;
-}
-
-async function scan() {
-  const area = crop ?? { x: 0, y: 0, w: 1, h: 1 };
-  setMode('');
-  renderCrop();
-  await runScan('Finding cabinet labels in the sketch…', async (source, read, signal) => {
-    const canvas = scanCanvas(source, area);
-    const lines = await read(canvas);
-    signal.throwIfAborted();
-    const bounds = { ...area, width: canvas.width, height: canvas.height };
-    const labels = locateCabinetLabels(lines, bounds);
-    const areas = findCabinetAreas(canvas, labels, bounds);
-    let added = 0;
-    let scanned = 0;
-    for (const label of labels) {
-      signal.throwIfAborted();
-      const index = project.modules.findIndex(entry => entry.id === label.id);
-      const outline = areas.get(label.id);
-      if (index !== -1 && (project.modules[index].area || !outline || project.modules[index].confirmed)) continue;
-      let cabinet = index === -1 ? cabinetFromLabel(label) : project.modules[index];
-      if (outline) {
-        $('scan-message').textContent = 'Reading cabinet ' + label.id + '…';
-        try {
-          const result = await readArea(source, outline, read, label.id, true);
-          signal.throwIfAborted();
-          cabinet = { ...applyCabinetScan(cabinet, result), area: outline };
-          scanned++;
-        } catch (error) {
-          if (signal.aborted) throw error;
-          cabinet = { ...cabinet, ocr: {
-            ...(cabinet.ocr ?? { readings: [], evidence: [], warnings: [] }),
-            warnings: ['The cabinet area could not be read. Select it and try scanning again.'],
-          } };
-        }
-      }
-      if (index === -1) {
-        project.modules.push(cabinet);
-        added++;
-      } else {
-        project.modules[index] = cabinet;
-      }
-      changed();
-    }
-    showScanText(lines);
-    const status = added ? added + ' new cabinet label' + (added === 1 ? '' : 's') + ' found.' : 'No new cabinet IDs found.';
-    $('scan-message').textContent = status + (scanned ? ' Scanned ' + scanned + ' cabinet area' + (scanned === 1 ? '.' : 's.') : '') +
-      ' To read a missed or unclear cabinet, select Scan a cabinet and draw around it.';
-  });
-}
-
-function beginCabinetArea(target) {
-  setMode('cabinet');
-  cabinetSelection = target;
-  surface.scrollIntoView({ block: 'nearest' });
-  notice('Drag around one cabinet and include its notes and dimensions.');
-}
-
-async function scanCabinet(area, target, marked) {
-  const expectedId = target?.index === undefined ? undefined : target.cabinet.id;
-  const result = await runScan('Reading the selected cabinet…', (source, read) =>
-    readArea(source, area, read, expectedId, true));
-  if (!result) {
-    if (target && target.project === project && !activeScan) editModule(target.index, target.cabinet);
-    return;
-  }
-  const sameId = project.modules.findIndex(cabinet => cabinet.id === result.id);
-  const inArea = project.modules.flatMap((cabinet, index) =>
-    cabinet.x >= area.x && cabinet.x <= area.x + area.w &&
-    cabinet.y >= area.y && cabinet.y <= area.y + area.h ? [index] : []);
-  const matched = sameId === -1 && !result.id && !result.warnings.length && inArea.length === 1 ? inArea[0] : sameId;
-  const index = target ? target.index : matched === -1 ? undefined : matched;
-  const seed = target?.cabinet ?? project.modules[index] ?? newModule(result.id ?? nextId());
-  const scanned = applyCabinetScan(seed, result);
-  if (target && target.index === undefined && result.id && sameId === -1 && target.cabinet.id === nextId()) {
-    scanned.id = result.id;
-  }
-  scanned.area = area;
-  scanned.areaMarked = marked;
-  scanned.x = area.x + area.w / 2;
-  scanned.y = area.y + area.h / 2;
-  $('scan-message').textContent = 'Check the readings and hardware for ' + scanned.id + '.';
-  editModule(index, scanned);
-}
-
-async function rotateSketch() {
-  const key = project.key;
-  try {
-    await sketch.decode();
-    if (key !== project.key) return;
-    project.image = toCanvas(sketch, 90).toDataURL('image/jpeg', .9);
-    for (const module of project.modules) {
-      if (Number.isFinite(module.x) && Number.isFinite(module.y)) {
-        [module.x, module.y] = [1 - module.y, module.x];
-      }
-      if (module.area) {
-        const { x, y, w, h } = module.area;
-        module.area = { x: 1 - y - h, y: x, w: h, h: w };
-      }
-    }
-    cancelScan();
-    $('scan-result').hidden = true;
-    crop = null;
-    setMode('');
+    project.image = canvas.toDataURL('image/jpeg', .91);
+    project.aspect = canvas.width / canvas.height;
+    setPhoto();
     persist();
-    render();
+    draw();
   } catch {
-    notice('Could not rotate the sketch.');
-  }
-}
-
-function drawSample(key) {
-  const ctx = drawing.getContext('2d');
-  const W = drawing.width;
-  const H = drawing.height;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#f5f3ff';
-  ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = '#e8e4f8';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = 12; x < W; x += 25) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
-  for (let y = 15; y < H; y += 25) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
-  ctx.stroke();
-
-  const first = key === 'sample-one';
-  const rightReturn = key === 'sample-four' || key === 'sample-five';
-  const start = rightReturn ? .17 : .15;
-  const end = .87;
-  const top = first ? .27 : .30;
-  const lower = first ? .88 : .84;
-  const side = rightReturn ? .71 : .15;
-  const inner = rightReturn ? .87 : .33;
-  const fill = '#e8e2fa';
-  const outline = '#746995';
-  function box(x, y, width, height, color = fill) {
-    ctx.fillStyle = color;
-    ctx.strokeStyle = outline;
-    ctx.lineWidth = 2;
-    ctx.fillRect(x * W, y * H, width * W, height * H);
-    ctx.strokeRect(x * W, y * H, width * W, height * H);
-  }
-  function line(x, y, endX, endY, color = outline) {
-    ctx.beginPath();
-    ctx.strokeStyle = color;
-    ctx.moveTo(x * W, y * H);
-    ctx.lineTo(endX * W, endY * H);
-    ctx.stroke();
-  }
-  function text(words, x, y, size = 16) {
-    ctx.font = '600 ' + size + 'px Segoe UI, sans-serif';
-    ctx.fillStyle = '#625587';
-    ctx.textAlign = 'center';
-    ctx.fillText(words, x * W, y * H);
-  }
-
-  box(start, top, end - start, .16);
-  box(side, top + .16, inner - side, lower - top - .16);
-  for (const x of first ? [.33, .46, .64, .77] : [.33, .49, .65, .74]) line(x, top, x, top + .16);
-  for (const y of [.55, .69, .78]) line(side, y, inner, y);
-  const sinkX = first ? .67 : rightReturn ? .73 : .175;
-  const sinkY = first ? .296 : .73;
-  box(sinkX, sinkY, .11, .095, '#f8f6ff');
-  line(sinkX + .075, sinkY, sinkX + .075, sinkY + .095);
-  ctx.setLineDash([5, 4]);
-  if (first) {
-    box(.61, .62, .32, .16, '#eeeafa');
-    line(.76, .62, .76, .78);
-  } else {
-    box(.22, .093, .20, .12, '#eeeafa');
-    if (key !== 'sample-five') box(.63, .093, .22, .12, '#eeeafa');
-    if (key === 'sample-four') {
-      box(.43, .093, .16, .12, '#eeeafa');
-      box(.25, .65, .20, .15, '#eeeafa');
-    }
-    if (key === 'sample-five') box(.42, .65, .19, .15, '#eeeafa');
-  }
-  ctx.setLineDash([]);
-  text('BASE CABINETS', .50, top - .036);
-  if (first) {
-    text('WALL CABINETS', .77, .586);
-    text('SINK', .74, .495, 13);
-    text('3 DRAWERS', .24, .845, 13);
-    text('CORNER', .405, .49, 13);
-  } else {
-    text('WALL CABINETS', .52, .07);
+    notice('Could not rotate the photo.');
   }
 }
 
 for (const close of document.querySelectorAll('dialog .close')) {
   close.addEventListener('click', () => close.closest('dialog').close());
 }
-for (const nav of document.querySelectorAll('nav a')) {
-  nav.addEventListener('click', () => {
-    for (const link of document.querySelectorAll('nav a')) link.classList.toggle('active', nav === link);
-  });
+for (const view of ['layout', 'hardware', 'reference']) {
+  $(view + '-tab').addEventListener('click', () => chooseView(view));
 }
+for (const [id, type] of [['cabinet-objects', 'cabinet'], ['annotation-objects', 'annotation']]) {
+  $(id).addEventListener('click', () => { objectView = type; renderObjects(); });
+}
+for (const [id, current] of [['draw-cabinet', 'cabinet'], ['place-note', 'annotation'], ['rescan', 'rescan']]) {
+  $(id).addEventListener('click', () => { setMode(mode === current ? '' : current); draw(); });
+}
+options($('kinds'), kinds, 'unknown');
 
-optionList($('kinds'), kinds, 'unknown');
-const catalog = node('datalist');
-catalog.id = 'hardware-catalog';
-catalog.append(...accessoryNames.map(item => new Option(item, item)));
-itemForm.append(catalog);
-itemForm.elements.namedItem('item').setAttribute('list', catalog.id);
-$('load-example').addEventListener('click', () => {
-  const key = examplesSelect.value;
-  if (!examples[key]) {
-    examplesSelect.focus();
-    return;
-  }
-  switchProject(projects.get(key) ?? sample(key));
+$('convert').addEventListener('click', () => scanSketch());
+$('language').addEventListener('change', event => { project.language = event.target.value; persist(); });
+$('rotate').addEventListener('click', rotatePhoto);
+$('underlay').addEventListener('change', draw);
+$('zoom').addEventListener('input', event => { plan.style.width = event.target.value + '%'; });
+$('save-layout').addEventListener('click', () => {
+  const canvas = node('canvas');
+  drawPlan(canvas, project, { exportImage: true });
+  const name = fileName('.png', '-layout');
+  canvas.toBlob(blob => { if (blob) download(blob, name); }, 'image/png');
+});
+$('review-hardware').addEventListener('click', () => chooseView('hardware'));
+$('import-sketch').addEventListener('click', () => $('sketch-file').click());
+$('sketch-file').addEventListener('change', event => {
+  importSketch(event.target.files[0]);
+  event.target.value = '';
+});
+$('new-project').addEventListener('click', () => {
+  switchProject(emptyProject('Untitled kitchen', project.rules));
   persist();
 });
-$('projects').addEventListener('change', event => switchProject(projects.get(event.target.value)));
+$('example-library').addEventListener('click', () => $('examples-dialog').showModal());
+for (const example of examples) {
+  const card = button(undefined, 'example-card', () => {
+    $('examples-dialog').close();
+    switchProject(projects.get(example.id) ?? createExample(example));
+    persist();
+  });
+  const copy = node('span');
+  copy.append(node('strong', example.title), node('small', example.subtitle));
+  card.append(copy, node('span', 'Open →'));
+  $('example-list').append(card);
+}
+
 $('rename').addEventListener('click', () => {
   nameForm.elements.namedItem('name').value = project.name;
   $('name-dialog').showModal();
@@ -863,74 +736,76 @@ nameForm.addEventListener('submit', event => {
   persist();
   render();
 });
-$('import-button').addEventListener('click', () => $('image-input').click());
-$('image-input').addEventListener('change', event => {
-  importSketch(event.target.files[0]);
-  event.target.value = '';
+$('backup').addEventListener('click', () => {
+  const data = new Blob([JSON.stringify({ schema: 2, project })], { type: 'application/json' });
+  download(data, fileName('.kitchen.json'));
 });
-$('scan-cabinet').addEventListener('click', () => {
-  if (mode === 'cabinet') {
-    setMode('');
-    renderCrop();
-  } else {
-    beginCabinetArea();
+$('restore-project').addEventListener('click', () => $('backup-file').click());
+$('backup-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    if (file.size > 28 * 1024 * 1024) throw new Error('This project backup exceeds the 28 MB limit.');
+    const backup = JSON.parse(await file.text());
+    const restored = normalizeProject(backup.project ?? backup);
+    restored.key = uid();
+    switchProject(restored);
+    persist();
+    notice('Opened a copy of the saved project.');
+  } catch (error) {
+    notice(error instanceof SyntaxError ? 'That file is not a valid project backup.' : error.message);
   }
 });
-$('select-cabinet-area').addEventListener('click', () => {
-  const target = { index: moduleIndex, cabinet: readModuleForm(), project };
-  $('module-dialog').close();
-  beginCabinetArea(target);
+$('edit-rules').addEventListener('click', () => {
+  $('rules-list').replaceChildren();
+  for (const rule of project.rules) addRuleRow(rule);
+  $('rules-dialog').showModal();
 });
-$('rescan-cabinet').addEventListener('click', () => {
-  const target = { index: moduleIndex, cabinet: readModuleForm(), project };
-  $('module-dialog').close();
-  scanCabinet(target.cabinet.area, target, Boolean(target.cabinet.areaMarked));
+$('add-rule').addEventListener('click', () => addRuleRow());
+$('rules-form').addEventListener('submit', event => {
+  event.preventDefault();
+  project.rules = [...$('rules-list').children].map(row => {
+    const get = key => row.querySelector('[name="' + key + '"]').value;
+    return { source: get('source'), item: get('item').trim(), unit: get('unit'), rate: Number(get('rate')) };
+  }).filter(rule => rule.item);
+  $('rules-dialog').close();
+  persist(true);
+  render();
 });
-$('mark').addEventListener('click', () => {
-  setMode(mode === 'mark' ? '' : 'mark');
-  if (mode) notice('Click the cabinet location on the sketch.');
-});
-$('crop').addEventListener('click', () => {
-  setMode(mode === 'crop' ? '' : 'crop');
-  if (mode) notice('Drag around the area you want to scan.');
-});
-$('clear-crop').addEventListener('click', () => {
-  crop = null;
-  setMode('');
-  renderCrop();
-});
-$('rotate').addEventListener('click', rotateSketch);
-$('scan').addEventListener('click', scan);
-$('add-module').addEventListener('click', () => editModule());
-$('add-hardware').addEventListener('click', () => editItem());
-$('export').addEventListener('click', saveCsv);
-$('hardware-cabinet').addEventListener('change', event => {
-  hardwareCabinet = event.target.value;
-  renderTable();
-});
-$('calculated-tab').addEventListener('click', () => { tab = 'calculated'; renderTable(); });
-$('reference-tab').addEventListener('click', () => { tab = 'reference'; renderTable(); });
-$('completion').addEventListener('change', event => {
+
+$('add-item').addEventListener('click', () => editItem());
+$('cabinet-filter').addEventListener('change', event => { filter = event.target.value; renderHardware(); });
+$('check-order').addEventListener('change', event => {
   project.checked = event.target.checked;
   persist();
-  renderTable();
+  renderHardware();
+});
+$('export-csv').addEventListener('click', () => {
+  const { items, ready } = calculation();
+  if (!items.length) return;
+  const data = new Blob(['\uFEFF', exportRows(items, project.name, ready)], { type: 'text/csv;charset=utf-8' });
+  download(data, fileName('.csv', (filter ? '-' + filter : '') + (ready ? '-hardware' : '-hardware-draft')));
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && mode) {
-    const target = cabinetSelection;
     setMode('');
-    renderCrop();
-    if (target?.project === project) editModule(target.index, target.cabinet);
+    draw();
   }
 });
 
 let active;
 try {
-  db = await openDatabase();
-  for (const saved of await savedProjects()) projects.set(saved.key, saved);
+  db = await openProjectDatabase();
+  for (const saved of await readProjects(db)) {
+    try {
+      const normalized = normalizeProject(saved);
+      projects.set(normalized.key, normalized);
+    } catch { /* Leave unreadable projects stored for recovery. */ }
+  }
   active = localStorage.getItem('hardware-active-project');
 } catch {
-  notice('Local storage is unavailable. Export your list before closing this page.');
+  notice('Local storage is unavailable. Save project backups before closing.');
 }
-switchProject(projects.get(active) ?? projects.get('sample-one') ?? sample('sample-one'));
-if (!projects.has(active)) persist();
+switchProject(projects.get(active) ?? projects.get(examples[0].id) ?? createExample(examples[0]));
+persist();

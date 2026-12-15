@@ -37,7 +37,7 @@ async function waitFor(operation, signal, workerFailure, message) {
   }
 }
 
-export async function withScanner(signal, scan) {
+export async function withScanner(signal, scan, language = 'eng') {
   if (typeof WebAssembly !== 'object' || typeof Worker !== 'function') {
     throw new Error('Open the app in a current version of Edge, Chrome or Firefox to scan sketches.');
   }
@@ -56,7 +56,7 @@ export async function withScanner(signal, scan) {
       }
       const { default: tesseract } = await import('./vendor/ocr/tesseract.esm.min.js');
       signal.throwIfAborted();
-      const ready = await tesseract.createWorker('eng', 1, {
+      const ready = await tesseract.createWorker(language === 'eng+ben' ? 'eng+ben' : 'eng', 1, {
         workerPath: new URL('worker.min.js', assets).href,
         corePath: new URL('tesseract-core-lstm.wasm.js', assets).href,
         langPath: assets.href,
