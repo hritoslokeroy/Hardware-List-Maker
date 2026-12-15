@@ -59,6 +59,7 @@
             <button type="button" class="button outline compact" id="scan"><span aria-hidden="true">⌖</span> Scan sketch</button>
           </header>
           <div class="layout-tools" id="layout-tools" hidden>
+            <button type="button" class="button outline compact" id="scan-cabinet">Scan a cabinet</button>
             <button type="button" class="button outline compact" id="mark">Mark cabinet</button>
             <button type="button" class="button outline compact" id="crop">Select scan area</button>
             <button type="button" class="button ghost compact" id="clear-crop" hidden>Clear area</button>
@@ -68,6 +69,7 @@
             <div id="plan-surface" class="plan-surface">
               <canvas id="drawing" width="880" height="620" aria-label="Redrawn L-shaped sample kitchen"></canvas>
               <img id="sketch" alt="Imported kitchen sketch" hidden>
+              <div id="cabinet-areas" class="pins" aria-hidden="true"></div>
               <div id="plan-pins" class="pins"></div>
               <div id="crop-box" class="crop-box" hidden></div>
             </div>
@@ -107,6 +109,7 @@
           <button type="button" class="tab active" id="calculated-tab" aria-pressed="true">Calculated list</button>
           <button type="button" class="tab" id="reference-tab" aria-pressed="false">Handwritten reference</button>
         </div>
+        <label class="hardware-filter" id="hardware-filter">Show <select id="hardware-cabinet"></select></label>
         <label class="completion" id="completion-label"><input type="checkbox" id="completion"> I’ve checked job-specific fittings and quantities</label>
         <div class="table-wrap">
           <table>
@@ -125,11 +128,22 @@
   <dialog id="module-dialog" aria-labelledby="module-dialog-title">
     <form id="module-form">
       <div class="dialog-head"><div><h2 id="module-dialog-title">Review cabinet</h2><p>Use 0 for counts that do not apply.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></div>
+      <div class="cabinet-scan-actions" id="cabinet-scan-actions" hidden>
+        <button type="button" class="button outline compact" id="select-cabinet-area">Select area on sketch</button>
+        <button type="button" class="button outline compact" id="rescan-cabinet" hidden>Rescan this area</button>
+      </div>
+      <section class="cabinet-evidence" id="cabinet-evidence" aria-labelledby="evidence-title" hidden>
+        <h3 id="evidence-title">Sketch readings</h3>
+        <p id="cabinet-readings"></p>
+        <ul id="cabinet-warnings" hidden></ul>
+        <details id="cabinet-text" hidden><summary>View recognized text</summary><ul id="cabinet-text-lines"></ul></details>
+      </section>
       <div class="fields">
         <label>Cabinet ID <input name="id" required maxlength="30" placeholder="C-1"></label>
         <label>Cabinet type <select name="kind" id="kinds"></select></label>
         <label>Label <input name="name" maxlength="100" placeholder="e.g. Sink cabinet"></label>
         <label>Width (mm) <input name="width" type="number" min="1" step="1" max="12000" placeholder="Optional"></label>
+        <label>Depth (mm) <input name="depth" type="number" min="1" step="1" max="12000" placeholder="Optional"></label>
         <label>Doors <input name="doors" type="number" min="0" max="100" step="1" placeholder="Unknown"></label>
         <label>Hinge type <select name="hinge"><option value="">Select if applicable</option><option value="standard">0°</option><option value="right">90°</option><option value="wide">180°</option><option value="offset">8 hinge</option></select></label>
         <label>Drawers <input name="drawers" type="number" min="0" max="100" step="1" placeholder="Unknown"></label>
@@ -144,6 +158,11 @@
         <label>Separate pullout channel (in) <input name="pulloutSlide" type="number" min="1" max="60" step="1" placeholder="If needed"></label>
         <label class="wide">Notes <textarea name="note" rows="2" maxlength="400"></textarea></label>
       </div>
+      <section class="cabinet-hardware" aria-labelledby="cabinet-hardware-title">
+        <h3 id="cabinet-hardware-title">Hardware for this cabinet</h3>
+        <p id="cabinet-missing"></p>
+        <ul id="cabinet-parts"></ul>
+      </section>
       <p class="form-error" id="module-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button type="button" class="button danger" id="delete-module">Remove</button>
@@ -169,6 +188,7 @@
       <div class="dialog-head"><div><h2 id="item-dialog-title">Add hardware item</h2><p>Use this for baskets, fasteners and job-specific fittings.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></div>
       <div class="fields">
         <label class="wide">Item <input name="item" required maxlength="120"></label>
+        <label class="wide">Assign to <select name="cabinetId" id="item-cabinet"></select></label>
         <label>Quantity <input name="quantity" type="number" min="1" max="999999" step="1" value="1" required></label>
         <label>Unit <select name="unit"><option>pc</option><option>pair</option><option>set</option><option>pack</option></select></label>
       </div>

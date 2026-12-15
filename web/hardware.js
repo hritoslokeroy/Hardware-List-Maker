@@ -51,7 +51,7 @@ export const sampleReference = [
 
 export function newModule(id = '') {
   return {
-    id, name: '', kind: 'unknown', width: '', doors: '', drawers: '', shelves: '',
+    id, name: '', kind: 'unknown', width: '', depth: '', doors: '', drawers: '', shelves: '',
     handles: '', slide: '', drawerSystem: 'slides', hinge: '', microwave: false, pulloutSize: '', pulloutSlide: '', basket: false, basketSize: '', confirmed: false, note: '',
   };
 }
@@ -131,61 +131,11 @@ export function assemble(modules, rules, extras) {
           module.id, module.confirmed);
     }
   }
-  for (const extra of extras) add(extra.item, extra.unit, extra.quantity, 'Manual', true);
+  for (const extra of extras) {
+    const source = extra.cabinetId ? extra.cabinetId + ' (manual)' : 'Manual';
+    add(extra.item, extra.unit, extra.quantity, source, true);
+  }
   return [...items.values()].map(row => ({ ...row, sources: [...row.sources] }));
-}
-
-export function scanSuggestions(lines, crop, knownModules) {
-  const suggestions = new Map();
-  const existing = new Set(knownModules.map(module => module.id.toUpperCase()));
-  for (const line of lines) {
-    if (line.confidence < 15) continue;
-    const labelPattern = /\bC\s*[-–.]?\s*(\d{1,3})\b/gi;
-    const ids = [...line.text.matchAll(labelPattern)];
-    const [left, top, right, bottom] = line.box;
-    const x = crop.x + ((left + right) / 2 / crop.width) * crop.w;
-    const y = crop.y + ((top + bottom) / 2 / crop.height) * crop.h;
-    for (const match of ids) {
-      const id = 'C-' + match[1];
-      if (existing.has(id) || (suggestions.get(id)?.confidence ?? -1) >= line.confidence) continue;
-      const module = { ...newModule(id), x, y, note: 'OCR: ' + line.text, confidence: line.confidence };
-      if (ids.length === 1) inferExplicitNotes(module, line.text.replace(labelPattern, ' '));
-      suggestions.set(id, module);
-    }
-  }
-  return [...suggestions.values()];
-}
-
-function inferExplicitNotes(module, text) {
-  if (/\bsink\b/i.test(text)) module.kind = 'sink';
-  else if (/\bcorner\b/i.test(text)) module.kind = 'corner';
-  else if (/\bwall\b/i.test(text)) module.kind = 'wall';
-  else if (/\bbase\b/i.test(text)) module.kind = 'base';
-  else if (/\bdrawers?\b/i.test(text)) module.kind = 'drawer';
-
-  const channel = /\b(\d{1,2})\s*(?:["″]|in(?:ches)?\b)\s*(?:drawer\s+)?channels?\b/i.exec(text);
-  if (channel) module.slide = Number(channel[1]);
-  const tandem = /\b(\d{1,2})\s*(?:["″]|in(?:ches)?\b)\s*tandem\b/i.exec(text);
-  if (tandem) {
-    module.slide = Number(tandem[1]);
-    module.drawerSystem = 'tandem';
-  }
-  const baskets = /\b(\d{1,2}(?:\.\d+)?\s*[x×]\s*\d{1,2}(?:\.\d+)?)\s+(?:3d\s+basket|basket\s+(?:kit|set))\b/i.exec(text);
-  if (baskets) {
-    module.basket = true;
-    module.basketSize = basketDimensions(baskets[1]);
-  }
-
-  for (const [field, pattern] of [
-    ['doors', /\b(\d+)\s+doors?\b/i],
-    ['drawers', /\b(\d+)\s+drawers?\b/i],
-    ['shelves', /\b(\d+)\s+(?:shelves|shelf)\b/i],
-    ['handles', /\b(\d+)\s+handles?\b/i],
-    ['width', /\b(?:width|w)\s*[:=]?\s*(\d+)\s*mm\b/i],
-  ]) {
-    const count = pattern.exec(text);
-    if (count) module[field] = Number(count[1]);
-  }
 }
 
 function csvField(value) {
