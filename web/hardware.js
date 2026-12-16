@@ -19,7 +19,7 @@ export function isFittedCabinet(kind) {
 
 export const cabinetNumberFields = [
   'width', 'depth', 'height', 'doors', 'drawers', 'shelves', 'handles', 'slide', 'pulloutSlide',
-  'frameVerticals', 'hardwareUnits', 'topPutty', 'bottomPutty', 'basketFronts',
+  'frameVerticals', 'fullVerticals', 'hardwareUnits', 'shortScrewBrackets', 'topPutty', 'bottomPutty', 'basketFronts',
 ];
 
 const basketStyles = ['4″ plain', '6″ plain', '8″ Thali'];
@@ -69,6 +69,7 @@ export function newModule(id = '') {
     id, name: '', kind: 'unknown', width: '', depth: '', height: '', doors: '', drawers: '', shelves: '',
     handles: '', slide: '', drawerSystem: 'slides', hinge: '', microwave: false, pulloutSize: '', pulloutSlide: '', basket: false, basketSize: '', confirmed: false, note: '',
     frameVerticals: '', hardwareUnits: '', frameFixing: '', leftJoin: '', rightJoin: '', topPutty: '', bottomPutty: '', basketFronts: '',
+    fullVerticals: '', shortScrewBrackets: '',
   };
 }
 
@@ -134,14 +135,17 @@ function assemblyParts(module, fittings) {
   }
 
   const hardwareUnits = baseHardwareUnits(module, fittings);
-  const brackets = (module.frameVerticals || 0) + 2 * hardwareUnits;
-  const bracketScrews = 2 * brackets;
+  const fullVerticals = Number.isInteger(module.fullVerticals) ? module.fullVerticals : module.basket ? 2 : 0;
+  const frameVerticals = Number.isInteger(module.frameVerticals) ? module.frameVerticals : Math.max(0, 2 - fullVerticals);
+  const brackets = frameVerticals + 2 * fullVerticals + 4 * (module.shelves || 0);
+  // The 5/8″ allowance still uses the earlier bracket basis or the reviewed count entered for this cabinet.
+  const shortBrackets = Number.isInteger(module.shortScrewBrackets) ? module.shortScrewBrackets : (module.frameVerticals || 0) + 2 * hardwareUnits;
   const joins = Number(module.leftJoin === 'frame') + Number(module.rightJoin === 'frame');
   const fixing = frameFixing(module, hardwareUnits);
   const frameScrews = { hardware: 8, door: 4, none: 0 }[fixing];
   return [
     ['1 × 1 L bracket', brackets], ['36 mm screw', frameScrews],
-    ['30 mm screw', 3 * joins], ['25 mm screw', bracketScrews], ['5/8″ screw', fittingScrews + bracketScrews],
+    ['30 mm screw', 3 * joins], ['25 mm screw', 2 * brackets], ['5/8″ screw', fittingScrews + 2 * shortBrackets],
   ];
 }
 
@@ -167,10 +171,9 @@ export function missingDetails(module, semiModular = false) {
     missing.push('cabinet width or both putty lengths');
   }
   if (workshop && baseKinds.has(module.kind)) {
-    if (!Number.isInteger(module.frameVerticals)) missing.push('frame verticals');
     const hardwareUnits = baseHardwareUnits(module, fittings);
     if (module.frameFixing === 'hardware' && hardwareUnits === 0 && !Number.isInteger(module.hardwareUnits)) {
-      missing.push('hardware units for brackets');
+      missing.push('hardware units');
     }
     if (hardwareUnits > 0 || frameFixing(module, hardwareUnits) === 'hardware') {
       if (!module.leftJoin) missing.push('left side join');

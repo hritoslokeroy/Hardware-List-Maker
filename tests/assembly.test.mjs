@@ -9,7 +9,7 @@ function parts(details) {
 }
 
 test('each upper putty strip rounds up to the next 300 mm increment', () => {
-  for (const [width, screws] of [[1, 2], [300, 2], [301, 4], [600, 4], [601, 6], [900, 6], [901, 8]]) {
+  for (const [width, screws] of [[1, 2], [300, 2], [301, 4], [600, 4], [601, 6], [750, 6], [900, 6], [901, 8]]) {
     assert.deepEqual(parts({ kind: 'wall', width }), {
       '50 mm screw': screws, '30 mm screw': screws, '25 mm screw': 8,
     });
@@ -22,28 +22,52 @@ test('each upper putty strip rounds up to the next 300 mm increment', () => {
   });
 });
 
-test('base brackets count verticals and hardware units, with three screws per joined side', () => {
+test('base brackets count cabinet sides, with three screws per joined side', () => {
   const frame = { kind: 'base', frameVerticals: 2, leftJoin: 'frame', rightJoin: 'granite' };
-  const fasteners = { '1 × 1 L bracket': 4, '36 mm screw': 8, '30 mm screw': 3, '25 mm screw': 8 };
-  assert.deepEqual(parts({ ...frame, pulloutSize: '6 × 18' }), { ...fasteners, '6 × 18 3-shelf bottle pullout': 1, '5/8″ screw': 24 });
-  assert.deepEqual(parts({ ...frame, basket: true }), { ...fasteners, '5/8″ screw': 56 });
+  assert.deepEqual(parts({ ...frame, pulloutSize: '6 × 18' }), {
+    '1 × 1 L bracket': 2, '36 mm screw': 8, '30 mm screw': 3, '25 mm screw': 4,
+    '6 × 18 3-shelf bottle pullout': 1, '5/8″ screw': 24,
+  });
+  assert.deepEqual(parts({ ...frame, basket: true }), {
+    '1 × 1 L bracket': 6, '36 mm screw': 8, '30 mm screw': 3, '25 mm screw': 12, '5/8″ screw': 56,
+  });
   const tandem = { ...frame, drawerSystem: 'tandem', drawers: 3 };
   assert.deepEqual(parts({ ...tandem, rightJoin: 'frame' }), {
-    '1 × 1 L bracket': 8, '36 mm screw': 8, '30 mm screw': 6, '25 mm screw': 16, '5/8″ screw': 70,
+    '1 × 1 L bracket': 2, '36 mm screw': 8, '30 mm screw': 6, '25 mm screw': 4, '5/8″ screw': 70,
   });
   assert.deepEqual(parts({ ...tandem, hardwareUnits: 1, leftJoin: 'granite' }), {
-    '1 × 1 L bracket': 4, '36 mm screw': 8, '25 mm screw': 8, '5/8″ screw': 62,
+    '1 × 1 L bracket': 2, '36 mm screw': 8, '25 mm screw': 4, '5/8″ screw': 62,
   });
   assert.deepEqual(parts({ ...tandem, hardwareUnits: 0, frameFixing: 'hardware', leftJoin: 'none' }), {
     '1 × 1 L bracket': 2, '36 mm screw': 8, '25 mm screw': 4, '5/8″ screw': 58,
   });
 });
 
+test('a framed cabinet gets two brackets and a full cabinet gets four', () => {
+  assert.deepEqual(parts({ kind: 'base' }), { '1 × 1 L bracket': 2, '25 mm screw': 4 });
+  assert.equal(parts({ kind: 'base', fullVerticals: 1 })['1 × 1 L bracket'], 3);
+  assert.equal(parts({ kind: 'drawer', basket: true })['1 × 1 L bracket'], 4);
+  assert.equal(parts({ kind: 'base', fullVerticals: 2 })['1 × 1 L bracket'], 4);
+  assert.equal(parts({ kind: 'corner', frameVerticals: 0 })['1 × 1 L bracket'], undefined);
+});
+
+test('each lower shelf adds four brackets with a separate 5/8″ allowance', () => {
+  const cabinet = { kind: 'drawer', basket: true, fullVerticals: 2, frameVerticals: 1, shelves: 1 };
+  assert.deepEqual(parts({ ...cabinet, shortScrewBrackets: 2 }), {
+    '1 × 1 L bracket': 9, '36 mm screw': 8, '25 mm screw': 18, '5/8″ screw': 52,
+  });
+  assert.equal(parts({ ...cabinet, shortScrewBrackets: 0 })['5/8″ screw'], 48);
+  assert.equal(parts({ ...cabinet, fullVerticals: 0 })['1 × 1 L bracket'], 5);
+  assert.equal(parts({ kind: 'wall', width: 600, shelves: 1 })['1 × 1 L bracket'], undefined);
+});
+
 test('top-frame screws count a frame-door cabinet once regardless of door count', () => {
   assert.deepEqual(parts({ kind: 'corner', frameVerticals: 3, doors: 2, leftJoin: 'frame', rightJoin: 'none' }), {
     '1 × 1 L bracket': 3, '36 mm screw': 4, '30 mm screw': 3, '25 mm screw': 6, '5/8″ screw': 30,
   });
-  assert.deepEqual(parts({ kind: 'base', doors: 2, frameFixing: 'none' }), { '5/8″ screw': 24 });
+  assert.deepEqual(parts({ kind: 'base', doors: 2, frameFixing: 'none' }), {
+    '1 × 1 L bracket': 2, '25 mm screw': 4, '5/8″ screw': 24,
+  });
   assert.deepEqual(parts({ kind: 'appliance', width: 600 }), {});
 });
 
@@ -54,7 +78,7 @@ test('upper and base quantities combine with cabinet sources and draft quantitie
   assert.deepEqual(rows.find(row => row.item === '30 mm screw'), {
     item: '30 mm screw', unit: 'pc', quantity: 7, draftQuantity: 3, sources: ['C-1', 'C-2'],
   });
-  assert.equal(rows.find(row => row.item === '25 mm screw').quantity, 16);
+  assert.equal(rows.find(row => row.item === '25 mm screw').quantity, 20);
   assert.deepEqual(assemble([wall, lower], initialRules, []), []);
 });
 
@@ -67,12 +91,15 @@ test('existing backups keep their calculations until fasteners are enabled', () 
 
   const current = normalizeProject({ name: 'Updated kitchen', semiModular: true, modules: [
     { ...cabinet, topPutty: 300 },
-    { ...newModule('C-2'), kind: 'base', frameVerticals: 0, hardwareUnits: 0, frameFixing: 'hardware', leftJoin: 'granite', rightJoin: 'frame' },
+    { id: 'C-2', kind: 'base', basket: true, frameVerticals: 0, hardwareUnits: 0, basketVerticals: 2, shortScrewBrackets: 0,
+      frameFixing: 'hardware', leftJoin: 'granite', rightJoin: 'frame' },
   ] });
   assert.equal(current.semiModular, true);
   assert.equal(current.modules[0].topPutty, 300);
   assert.equal(current.modules[1].frameVerticals, 0);
   assert.equal(current.modules[1].hardwareUnits, 0);
+  assert.equal(current.modules[1].fullVerticals, 2);
+  assert.equal(current.modules[1].shortScrewBrackets, 0);
   assert.equal(current.modules[1].leftJoin, 'granite');
   assert.equal(current.modules[1].rightJoin, 'frame');
   assert.equal(current.modules[1].frameFixing, 'hardware');
@@ -92,7 +119,7 @@ test('unknown assembly measurements and lower connections stay open for review',
   assert.deepEqual(missingDetails({ ...fittings, kind: 'wall', topPutty: 300 }, true), ['cabinet width or both putty lengths']);
   assert.deepEqual(missingDetails({ ...fittings, kind: 'wall', topPutty: 300, bottomPutty: 450 }, true), []);
   const lower = { ...fittings, kind: 'base', pulloutSize: '6 × 18', pulloutSlide: 18, rightJoin: 'granite' };
-  assert.deepEqual(missingDetails(lower, true), ['frame verticals', 'left side join']);
+  assert.deepEqual(missingDetails(lower, true), ['left side join']);
   assert.deepEqual(missingDetails({ ...lower, frameVerticals: 0, leftJoin: 'none' }, true), []);
   assert.deepEqual(missingDetails({ ...lower, frameVerticals: 0, leftJoin: 'none', pulloutSlide: '' }, true), ['pullout channel length']);
 });

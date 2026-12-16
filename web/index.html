@@ -156,8 +156,10 @@
       </fieldset>
       <fieldset id="base-assembly" hidden><legend>Semi-modular base assembly</legend>
         <div class="fields">
-          <label>Frame verticals <input name="frameVerticals" type="number" min="0" max="100" placeholder="Unknown"><small>Count a shared vertical in one cabinet.</small></label>
-          <label>Hardware units for brackets <input name="hardwareUnits" type="number" min="0" max="102" placeholder="From selected fittings"><small>Each bottle pullout, 3D basket kit and tandem box counts as one.</small></label>
+          <label>Frame verticals <input name="frameVerticals" type="number" min="0" max="100" placeholder="Automatic"><small>One L bracket each. A framed cabinet defaults to two sides.</small></label>
+          <label>Full verticals <input name="fullVerticals" type="number" min="0" max="100" placeholder="Automatic"><small>Two L brackets each. A 3D basket cabinet defaults to two full sides.</small></label>
+          <label>Hardware units <input name="hardwareUnits" type="number" min="0" max="102" placeholder="From selected fittings"><small>Used for the top fixing and the 5/8″ allowance.</small></label>
+          <label>L brackets counted for 5/8″ screws <input name="shortScrewBrackets" type="number" min="0" max="15000" placeholder="Workshop allowance"><small>Enter the bracket count used in a reviewed 5/8″ quantity.</small></label>
           <label>Top of frame <select name="frameFixing"><option value="">From fittings and doors</option><option value="hardware">Hardware cabinet</option><option value="door">Frame door</option><option value="none">No fixing</option></select></label>
           <label>Left side <select name="leftJoin"><option value="">Unknown</option><option value="frame">Frame-to-cabinet join</option><option value="granite">Granite</option><option value="none">No join</option></select></label>
           <label>Right side <select name="rightJoin"><option value="">Unknown</option><option value="frame">Frame-to-cabinet join</option><option value="granite">Granite</option><option value="none">No join</option></select></label>

@@ -2,7 +2,7 @@ import { cabinetNumberFields, initialRules, isFittedCabinet, kinds, newModule } 
 import { areaOf } from './diagram.js';
 
 export const uid = () => crypto.randomUUID();
-const workshopRulesRevision = 2;
+const workshopRulesRevision = 4;
 
 export function emptyProject(name, rules = initialRules) {
   return {
@@ -52,6 +52,7 @@ export function normalizeProject(project) {
     for (const key of cabinetNumberFields) {
       cabinet[key] = fieldNumber(original[key]);
     }
+    cabinet.fullVerticals = fieldNumber(original.fullVerticals ?? (cabinet.basket ? original.basketVerticals : ''));
     const bounds = areaOf(original);
     const w = Math.max(.02, position(bounds.w));
     const h = Math.max(.02, position(bounds.h));
