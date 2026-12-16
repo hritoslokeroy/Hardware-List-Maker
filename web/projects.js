@@ -1,12 +1,13 @@
-import { initialRules, kinds, newModule } from './hardware.js';
+import { cabinetNumberFields, initialRules, isFittedCabinet, kinds, newModule } from './hardware.js';
 import { areaOf } from './diagram.js';
 
 export const uid = () => crypto.randomUUID();
+const workshopRulesRevision = 2;
 
 export function emptyProject(name, rules = initialRules) {
   return {
     key: uid(), name, aspect: 1.5, image: '', modules: [], annotations: [],
-    extras: [], checked: false, rules: structuredClone(rules),
+    extras: [], checked: false, semiModular: true, workshopRulesRevision, rules: structuredClone(rules),
   };
 }
 
@@ -24,24 +25,31 @@ export function normalizeProject(project) {
   safe.language = project.language === 'eng+ben' ? 'eng+ben' : 'eng';
   safe.image = /^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(project.image ?? '') ? project.image : '';
   safe.aspect = Number.isFinite(project.aspect) && project.aspect > 0 ? project.aspect : 1.5;
+  safe.semiModular = project.semiModular === true;
+  const rulesChanged = safe.semiModular && project.workshopRulesRevision !== workshopRulesRevision;
   const ids = new Set();
   for (const original of project.modules.slice(0, 300)) {
     if (!original || typeof original !== 'object') continue;
     const id = text(original.id, 30).trim();
     if (!id || ids.has(id)) continue;
     ids.add(id);
+    const kind = Object.hasOwn(kinds, original.kind) ? original.kind : 'unknown';
     const cabinet = {
       ...newModule(id),
       name: text(original.name, 100),
-      kind: Object.hasOwn(kinds, original.kind) ? original.kind : 'unknown',
+      kind,
       note: text(original.note, 1000),
-      confirmed: original.confirmed === true,
+      confirmed: original.confirmed === true && !(rulesChanged && isFittedCabinet(kind)),
       hinge: ['standard', 'right', 'wide', 'offset'].includes(original.hinge) ? original.hinge : '',
       drawerSystem: ['tandem', 'metabox'].includes(original.drawerSystem) ? original.drawerSystem : 'slides',
       basket: original.basket === true, microwave: original.microwave === true,
       basketSize: text(original.basketSize, 24), pulloutSize: text(original.pulloutSize, 24),
+      frameFixing: ['hardware', 'door', 'none'].includes(original.frameFixing) ? original.frameFixing : '',
     };
-    for (const key of ['width', 'depth', 'height', 'doors', 'drawers', 'shelves', 'handles', 'slide', 'pulloutSlide']) {
+    for (const key of ['leftJoin', 'rightJoin']) {
+      cabinet[key] = ['frame', 'granite', 'none'].includes(original[key]) ? original[key] : '';
+    }
+    for (const key of cabinetNumberFields) {
       cabinet[key] = fieldNumber(original[key]);
     }
     const bounds = areaOf(original);
@@ -76,7 +84,7 @@ export function normalizeProject(project) {
       validUnit(rule.unit) && Number.isSafeInteger(rule.rate) && rule.rate > 0 && rule.rate <= 1000)
       .map(rule => ({ source: rule.source, item: text(rule.item, 120), unit: rule.unit, rate: rule.rate }));
   }
-  safe.checked = project.checked === true;
+  safe.checked = project.checked === true && !rulesChanged;
   return safe;
 }
 

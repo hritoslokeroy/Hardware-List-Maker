@@ -10,7 +10,7 @@ const propertyLabels = {
   pulloutSlide: 'Pullout channel length', microwave: 'Microwave bracket',
 };
 const fittingNames = {
-  standard: '0°', right: '90°', wide: '180°', offset: '8 hinge',
+  standard: '0°', right: '90°', wide: '180°', offset: '8°',
   slides: 'Standard channels', tandem: 'Tandem', metabox: 'Metabox',
 };
 
@@ -86,7 +86,7 @@ function extractDetails(text, details, warnings) {
   }
 
   const kindRules = [
-    ['sink', /\bsink\b/i], ['corner', /\bcorner\b/i],
+    ['sink', /\bsink\b/i], ['wall-corner', /\b(?:upper|wall|overhead)\s+corner\b/i], ['corner', /\bcorner\b/i],
     ['wall', /\b(?:wall|overhead)\s+(?:cabinet|unit)\b/i],
     ['drawer', /\b3\s*D\b(?!\s*basket)|\b(?:drawer\s+(?:stack|unit)|tandem)\b/i],
     ['base', /\bbase\s+(?:cabinet|unit)\b/i],

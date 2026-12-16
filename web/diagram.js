@@ -1,4 +1,4 @@
-import { kinds } from './hardware.js';
+import { kinds, upperKinds } from './hardware.js';
 
 const palette = {
   base: ['#e2ede1', '#556e5d'], drawer: ['#e6e6d6', '#666c46'],
@@ -73,14 +73,15 @@ export function drawPlan(canvas, project, { photo, selected, selectionBox, showS
 }
 
 function drawCabinet(ctx, cabinet, x, y, w, h, selected, showSketch) {
-  const [fill, ink] = palette[cabinet.kind] ?? palette.unknown;
+  const upper = upperKinds.has(cabinet.kind);
+  const [fill, ink] = palette[upper ? 'wall' : cabinet.kind] ?? palette.unknown;
   ctx.globalAlpha = showSketch ? .72 : 1;
   ctx.fillStyle = fill;
   ctx.fillRect(x, y, w, h);
   ctx.globalAlpha = 1;
   ctx.lineWidth = selected ? 5 : 2;
   ctx.strokeStyle = selected ? '#167053' : ink;
-  ctx.setLineDash(cabinet.kind === 'wall' && !selected ? [8, 5] : []);
+  ctx.setLineDash(upper && !selected ? [8, 5] : []);
   ctx.strokeRect(x, y, w, h);
   ctx.setLineDash([]);
 

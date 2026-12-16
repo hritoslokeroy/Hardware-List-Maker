@@ -20,6 +20,17 @@ Use Windows **Settings → Apps → Installed apps** to uninstall. The installer
 
 The example comparison uses quantities read from the supplied order sheets. Blank units, crossed-out rows, uncertain writing, and possible mismatched cabinet callouts are flagged for review. Example layouts omit client contact details. The diagram is an editable trace. Check the original measurements and usable clearances before ordering.
 
+## Semi-modular hardware rules
+
+New projects use these rules by default. In **Hardware list**, turn on **Semi-modular rules** for an older project to use the new calculations. Review any manual additions for parts that the app now calculates.
+
+- For an upper cabinet, each putty strip uses the cabinet width unless you enter its length. Each 300 mm or part thereof adds one 50 mm screw and one 30 mm screw per strip. Each upper cabinet also adds eight 25 mm screws.
+- For a base cabinet, enter the number of frame verticals and count shared verticals once. The app adds one 1 × 1 L bracket per vertical and two per hardware unit. It counts each bottle pullout, 3D basket kit and tandem box as one unit. You can enter the actual unit count in the cabinet.
+- The top of a base frame uses eight 36 mm screws for a hardware cabinet or four for a frame-door cabinet. The app adds three 30 mm screws per side set to **Frame-to-cabinet join**. Granite and sides without a join add zero. Each L bracket adds two 25 mm screws.
+- Each door uses one pair of 0° hinges by default. Select 8° for the cabinet on a shared vertical. A base or upper corner cabinet with two linked doors uses one pair of 180° hinges for its first door and one pair of 90° hinges for its attached door. Each upper door gets one 6″ handle.
+- Each hinge pair adds twelve 5/8″ screws and each separate channel pair adds eight. Each L bracket adds two more. Each tandem box adds eighteen for its bottom, back and fascia. Each bottle pullout or regular basket fascia adds eight. A 3D basket kit has three basket fronts and three separate channel pairs. Enter the total in **Basket fronts** when it differs from the default.
+- Each shelf adds four **Shelf bottom 5/8″ screws** on its own order line. The whole kitchen adds one Ararite and one Hetex. Existing manual quantities for those products take precedence over the defaults.
+
 ## Develop and build
 
 The desktop host is Go with an embedded web editor. The OCR assets, languages and notices are in [web/vendor/ocr](web/vendor/ocr/README.md).

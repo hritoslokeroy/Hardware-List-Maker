@@ -1,4 +1,4 @@
-import { assemble, basketDimensions, exportRows, kinds, missingDetails, newModule, sources } from './hardware.js';
+import { assemble, baseKinds, basketDimensions, cabinetNumberFields, cornerKinds, exportRows, hardwareNameKey, isFittedCabinet, kinds, missingDetails, newModule, sources, upperKinds } from './hardware.js';
 import { createExample, examples } from './examples.js';
 import { drawPlan, areaOf, hitObject } from './diagram.js';
 import { convertPhoto, nextCabinetId, wholePlan } from './conversion.js';
@@ -12,7 +12,6 @@ const itemForm = $('item-form');
 const nameForm = $('name-form');
 const exampleById = new Map(examples.map(example => [example.id, example]));
 const projects = new Map();
-const fieldsWithCounts = ['width', 'depth', 'height', 'doors', 'drawers', 'shelves', 'handles', 'slide', 'pulloutSlide'];
 const units = { pc: 'pc', pair: 'pair', set: 'set', pack: 'pack' };
 
 let db;
@@ -189,7 +188,8 @@ function calculation() {
   const modules = filter ? project.modules.filter(cabinet => cabinet.id === filter) : project.modules;
   const extras = filter ? project.extras.filter(item => item.cabinetId === filter) : project.extras;
   const allChecked = project.modules.length > 0 && project.modules.every(cabinet => cabinet.confirmed);
-  return { items: assemble(modules, project.rules, extras), allChecked, ready: allChecked && project.checked };
+  const items = assemble(modules, project.rules, extras, project.semiModular, { includeKitchenConsumables: !filter });
+  return { items, allChecked, ready: allChecked && project.checked };
 }
 
 function tableRow(heading, values) {
@@ -210,6 +210,7 @@ function renderHardware() {
   $('list-status').textContent = (ready ? 'Reviewed list' : 'Draft list') + ' · ' +
     (filter || 'Whole project') + ' · ' + items.length + ' item types';
   options($('cabinet-filter'), cabinetOptions('Whole project'), filter);
+  $('semi-modular').checked = project.semiModular;
   $('check-order-label').hidden = Boolean(filter);
   $('check-order').disabled = !allChecked;
   $('check-order').checked = project.checked;
@@ -229,12 +230,13 @@ function renderHardware() {
 
 function renderComparison(example) {
   $('example-note').textContent = example.note;
-  const calculated = assemble(project.modules, project.rules, project.extras);
+  const calculated = assemble(project.modules, project.rules, project.extras, project.semiModular);
   const rows = example.reference.map(([item, quantity, unit, remark]) => {
-    const candidate = calculated.find(entry => entry.item.toLowerCase() === item.toLowerCase() && entry.unit === unit);
+    const matchingNames = calculated.filter(entry => hardwareNameKey(entry.item) === hardwareNameKey(item));
+    const candidate = unit ? matchingNames.find(entry => entry.unit === unit) : matchingNames.length === 1 && matchingNames[0];
     const compare = candidate && candidate.quantity !== quantity ? 'Check quantity against the sheet.' : '';
-    const note = [remark, !unit ? 'Verify unit on the sheet.' : '', compare].filter(Boolean).join(' ');
-    return tableRow(item, [quantity, unit || 'Review', candidate?.quantity ?? '—', note || '—']);
+    const note = [remark, !unit && 'Verify the sheet unit.', !unit && candidate && 'App unit is ' + candidate.unit + '.', compare].filter(Boolean).join(' ');
+    return tableRow(item, [quantity, unit || 'Review', candidate ? candidate.quantity : '—', note || '—']);
   });
   $('comparison-rows').replaceChildren(...rows);
 }
@@ -279,7 +281,7 @@ function cabinetFromForm(form) {
   const cabinet = { ...cabinetEdit.cabinet };
   for (const [key, raw] of form) {
     const value = raw.trim();
-    cabinet[key] = fieldsWithCounts.includes(key) && value ? Number(value) : value;
+    cabinet[key] = cabinetNumberFields.includes(key) && value ? Number(value) : value;
   }
   cabinet.id = cabinet.id.toUpperCase();
   for (const key of ['microwave', 'basket']) cabinet[key] = form.has(key);
@@ -287,9 +289,25 @@ function cabinetFromForm(form) {
 }
 
 function previewCabinetParts() {
+  const kind = cabinetForm.elements.namedItem('kind').value;
+  const workshop = project.semiModular && isFittedCabinet(kind);
+  const corner = workshop && cornerKinds.has(kind);
+  $('hinge-label').textContent = corner ? 'Hinges for additional doors' : 'Hinge type';
+  $('default-hinge').textContent = workshop ? '0° by default' : 'Select if required';
+  $('corner-hinge-tip').hidden = !corner;
+  $('manual-handles').hidden = workshop;
+  cabinetForm.elements.namedItem('handles').disabled = workshop;
+  $('basket-fronts').hidden = !workshop;
+  cabinetForm.elements.namedItem('basketFronts').disabled = !workshop;
+  for (const [id, applies] of [['upper-assembly', upperKinds.has(kind)], ['base-assembly', baseKinds.has(kind)]]) {
+    const section = $(id);
+    section.hidden = !workshop || !applies;
+    section.disabled = section.hidden;
+  }
   const cabinet = cabinetFromForm(new FormData(cabinetForm));
-  const items = assemble([cabinet], project.rules, project.extras.filter(item => item.cabinetId === cabinetEdit.id && cabinetEdit.id));
-  const missing = missingDetails(cabinet);
+  const extras = project.extras.filter(item => item.cabinetId === cabinetEdit.id && cabinetEdit.id);
+  const items = assemble([cabinet], project.rules, extras, project.semiModular, { includeKitchenConsumables: false });
+  const missing = missingDetails(cabinet, project.semiModular);
   $('cabinet-missing').textContent = missing.length ? 'Still needed: ' + missing.join(', ') + '.'
     : items.length ? 'Confirm your choices before ordering.' : 'No fittings selected.';
   $('cabinet-parts').replaceChildren(...items.map(item => node('li', item.item + ' · ' + item.quantity + ' ' + item.unit)));
@@ -304,7 +322,7 @@ cabinetForm.addEventListener('submit', event => {
   let message = !cabinet.id || duplicate ? 'Enter a unique cabinet ID.' : '';
   const invalidSize = ['basketSize', 'pulloutSize'].some(field => cabinet[field] && !basketDimensions(cabinet[field]));
   if (!message && invalidSize) message = 'Enter size as width × depth in inches, such as 17 × 20.';
-  const missing = missingDetails(cabinet);
+  const missing = missingDetails(cabinet, project.semiModular);
   if (!message && cabinet.confirmed && missing.length) message = 'Check ' + missing.join(', ') + ' before confirming.';
   if (message) {
     $('cabinet-error').hidden = false;
@@ -776,6 +794,14 @@ $('rules-form').addEventListener('submit', event => {
 
 $('add-item').addEventListener('click', () => editItem());
 $('cabinet-filter').addEventListener('change', event => { filter = event.target.value; renderHardware(); });
+$('semi-modular').addEventListener('change', event => {
+  project.semiModular = event.target.checked;
+  for (const cabinet of project.modules) {
+    if (isFittedCabinet(cabinet.kind)) cabinet.confirmed = false;
+  }
+  persist(true);
+  render();
+});
 $('check-order').addEventListener('change', event => {
   project.checked = event.target.checked;
   persist();

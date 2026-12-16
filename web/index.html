@@ -98,6 +98,7 @@
         </header>
         <div class="list-tools">
           <label>Show <select id="cabinet-filter"></select></label>
+          <label class="check"><input type="checkbox" id="semi-modular"> Semi-modular rules</label>
           <label class="check" id="check-order-label"><input type="checkbox" id="check-order"> I checked job-specific fittings and quantities</label>
         </div>
         <div class="table-wrap"><table><thead><tr><th>Hardware item</th><th>Qty</th><th>Unit</th><th>Cabinet</th><th>Status</th></tr></thead><tbody id="hardware-rows"></tbody></table></div>
@@ -132,8 +133,9 @@
       <fieldset><legend>Hardware inputs</legend>
         <div class="fields three">
           <label>Doors <input name="doors" type="number" min="0" max="100" placeholder="Unknown"></label>
-          <label>Hinge type <select name="hinge"><option value="">Select if required</option><option value="standard">0°</option><option value="right">90°</option><option value="wide">180°</option><option value="offset">8 hinge</option></select></label>
-          <label>Handles <input name="handles" type="number" min="0" max="100" placeholder="Unknown"></label>
+          <label><span id="hinge-label">Hinge type</span><select name="hinge"><option value="" id="default-hinge">Select if required</option><option value="standard">0°</option><option value="right">90°</option><option value="wide">180°</option><option value="offset">8° (shared vertical)</option></select><small id="corner-hinge-tip" hidden>First door 180°, second attached door 90°.</small></label>
+          <label id="manual-handles">Handles <input name="handles" type="number" min="0" max="100" placeholder="Unknown"></label>
+          <label id="basket-fronts" hidden>Basket fronts <input name="basketFronts" type="number" min="0" max="100" placeholder="Automatic"><small>Blank uses three for a 3D basket kit. Enter the cabinet total to change it.</small></label>
           <label>Drawers <input name="drawers" type="number" min="0" max="100" placeholder="Unknown"></label>
           <label>Drawer system <select name="drawerSystem"><option value="slides">Standard channels</option><option value="tandem">Tandem baskets</option><option value="metabox">Metabox channels</option></select></label>
           <label>Channel length (in) <input name="slide" type="number" min="1" max="60"></label>
@@ -144,6 +146,21 @@
           <label>Pullout channel (in) <input name="pulloutSlide" type="number" min="1" max="60"></label>
           <label class="check"><input name="microwave" type="checkbox"> Microwave brackets</label>
           <label class="wide">Cabinet notes <textarea name="note" rows="2" maxlength="1000"></textarea></label>
+        </div>
+      </fieldset>
+      <fieldset id="upper-assembly" hidden><legend>Upper cabinet hanging</legend>
+        <div class="fields">
+          <label>Top putty length (mm) <input name="topPutty" type="number" min="1" max="15000" placeholder="Cabinet width"></label>
+          <label>Bottom putty length (mm) <input name="bottomPutty" type="number" min="1" max="15000" placeholder="Cabinet width"></label>
+        </div>
+      </fieldset>
+      <fieldset id="base-assembly" hidden><legend>Semi-modular base assembly</legend>
+        <div class="fields">
+          <label>Frame verticals <input name="frameVerticals" type="number" min="0" max="100" placeholder="Unknown"><small>Count a shared vertical in one cabinet.</small></label>
+          <label>Hardware units for brackets <input name="hardwareUnits" type="number" min="0" max="102" placeholder="From selected fittings"><small>Each bottle pullout, 3D basket kit and tandem box counts as one.</small></label>
+          <label>Top of frame <select name="frameFixing"><option value="">From fittings and doors</option><option value="hardware">Hardware cabinet</option><option value="door">Frame door</option><option value="none">No fixing</option></select></label>
+          <label>Left side <select name="leftJoin"><option value="">Unknown</option><option value="frame">Frame-to-cabinet join</option><option value="granite">Granite</option><option value="none">No join</option></select></label>
+          <label>Right side <select name="rightJoin"><option value="">Unknown</option><option value="frame">Frame-to-cabinet join</option><option value="granite">Granite</option><option value="none">No join</option></select></label>
         </div>
       </fieldset>
       <div class="evidence"><h3>Hardware for this cabinet</h3><p id="cabinet-missing"></p><ul id="cabinet-parts"></ul></div>

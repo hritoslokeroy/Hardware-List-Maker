@@ -113,6 +113,7 @@ dialog::backdrop { background: #14282094; }
 fieldset { margin: 0 0 12px; padding: 9px; border: 1px solid var(--line); border-radius: 8px; }
 legend { padding: 0 4px; font-size: .86rem; font-weight: 720; }
 form label { display: grid; gap: 3px; font-size: .82rem; font-weight: 630; }
+form label small { color: var(--muted); font-size: .76rem; font-weight: 400; }
 .check { display: flex; gap: 5px; align-items: center; }
 input[type="checkbox"], input[type="range"] { accent-color: var(--green); }
 input:not([type="checkbox"], [type="range"], [type="file"]), textarea, select { min-width: 0; width: 100%; padding: 6px 7px; border: 1px solid #ccd9cf; border-radius: 6px; color: var(--ink); background: white; }

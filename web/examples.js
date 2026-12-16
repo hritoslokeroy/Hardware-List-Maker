@@ -1,4 +1,5 @@
-import { initialRules, newModule } from './hardware.js';
+import { newModule } from './hardware.js';
+import { emptyProject } from './projects.js';
 
 const cabinet = (id, name, kind, area, measurements = {}, fittings = {}, note = '') =>
   ({ ...newModule('C-' + id), name, kind, area, ...measurements, ...fittings, note });
@@ -165,13 +166,12 @@ export const examples = [
 
 export function createExample(example) {
   return {
-    key: example.id, name: example.title, sample: example.id,
+    ...emptyProject(example.title), key: example.id, sample: example.id,
     modules: example.cabinets.map(({ area: box, ...cabinet }) => ({
       ...cabinet, area: { x: box[0], y: box[1], w: box[2], h: box[3] },
     })),
     annotations: example.annotations.map((annotation, index) => ({
       ...annotation, id: 'note-' + index, reviewed: false,
     })),
-    rules: structuredClone(initialRules), extras: [], image: '', checked: false,
   };
 }

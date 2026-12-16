@@ -1,12 +1,41 @@
 export const kinds = {
   base: 'Base cabinet',
-  corner: 'Corner cabinet',
+  corner: 'Base corner cabinet',
   drawer: 'Drawer stack',
   sink: 'Sink cabinet',
   wall: 'Wall cabinet',
+  'wall-corner': 'Upper corner cabinet',
   appliance: 'Appliance space',
   unknown: 'Needs classification',
 };
+
+export const baseKinds = new Set(['base', 'corner', 'drawer', 'sink']);
+export const upperKinds = new Set(['wall', 'wall-corner']);
+export const cornerKinds = new Set(['corner', 'wall-corner']);
+
+export function isFittedCabinet(kind) {
+  return baseKinds.has(kind) || upperKinds.has(kind);
+}
+
+export const cabinetNumberFields = [
+  'width', 'depth', 'height', 'doors', 'drawers', 'shelves', 'handles', 'slide', 'pulloutSlide',
+  'frameVerticals', 'hardwareUnits', 'topPutty', 'bottomPutty', 'basketFronts',
+];
+
+const basketStyles = ['4″ plain', '6″ plain', '8″ Thali'];
+const channelSources = ['slides', 'tandem', 'metabox'];
+const shelfBottomItem = 'Shelf bottom 5/8″ screw';
+const kitchenConsumables = ['Ararite', 'Hetex'];
+const itemAliases = new Map([
+  ['8 hinge', '8° hinge'],
+  ['aralite', 'ararite'], ['aralight', 'ararite'],
+  ['shelf bottom', shelfBottomItem.toLowerCase()], ['self bottom', shelfBottomItem.toLowerCase()],
+]);
+
+export function hardwareNameKey(item) {
+  const key = item.toLowerCase().trim();
+  return itemAliases.get(key) ?? key;
+}
 
 export const initialRules = [
   { source: 'standard', item: '0° hinge', unit: 'pair', rate: 1 },
@@ -39,27 +68,124 @@ export function newModule(id = '') {
   return {
     id, name: '', kind: 'unknown', width: '', depth: '', height: '', doors: '', drawers: '', shelves: '',
     handles: '', slide: '', drawerSystem: 'slides', hinge: '', microwave: false, pulloutSize: '', pulloutSlide: '', basket: false, basketSize: '', confirmed: false, note: '',
+    frameVerticals: '', hardwareUnits: '', frameFixing: '', leftJoin: '', rightJoin: '', topPutty: '', bottomPutty: '', basketFronts: '',
   };
 }
 
-export function missingDetails(module) {
+function fittingCounts(module, workshop) {
+  const doors = module.doors || 0;
+  const corner = workshop && cornerKinds.has(module.kind);
+  const cornerWide = Number(corner && doors >= 1);
+  const cornerRight = Number(corner && doors >= 2);
+  const otherDoors = doors - cornerWide - cornerRight;
+  const hinge = module.hinge || (workshop ? 'standard' : '');
+
+  const kitBaskets = module.basket ? basketStyles.length : 0;
+  const basketFronts = workshop ? (Number.isInteger(module.basketFronts) ? module.basketFronts : kitBaskets) : 0;
+  const basketChannels = workshop ? Math.max(kitBaskets, basketFronts) : 0;
+  const drawers = module.drawers || 0;
+  // The drawer count can already include the selected basket kit.
+  const channelDrawers = Math.max(drawers, basketChannels);
+  const pullout = Boolean(basketDimensions(module.pulloutSize) || module.pulloutSlide);
+  return {
+    standard: hinge === 'standard' ? otherDoors : 0,
+    right: cornerRight + (hinge === 'right' ? otherDoors : 0),
+    wide: cornerWide + (hinge === 'wide' ? otherDoors : 0),
+    offset: hinge === 'offset' ? otherDoors : 0,
+    handles: workshop ? (upperKinds.has(module.kind) ? doors : 0) : module.handles,
+    shelves: module.shelves,
+    slides: module.drawerSystem === 'slides' ? channelDrawers : (module.drawerSystem === 'tandem' ? basketChannels : 0),
+    tandem: module.drawerSystem === 'tandem' ? drawers : 0,
+    metabox: module.drawerSystem === 'metabox' ? channelDrawers : 0,
+    microwave: Number(module.microwave),
+    modules: Number(isFittedCabinet(module.kind)),
+    basketFronts, kitBaskets, pullout,
+  };
+}
+
+function baseHardwareUnits(module, fittings) {
+  if (Number.isInteger(module.hardwareUnits)) return module.hardwareUnits;
+  const otherBaskets = Math.max(0, fittings.basketFronts - fittings.kitBaskets);
+  return Number(Boolean(module.basket)) + Number(fittings.pullout) + fittings.tandem + otherBaskets;
+}
+
+function frameFixing(module, hardwareUnits) {
+  if (module.frameFixing) return module.frameFixing;
+  if (hardwareUnits > 0) return 'hardware';
+  return module.doors > 0 ? 'door' : 'none';
+}
+
+function puttyScrews(module) {
+  const top = module.topPutty || module.width || 0;
+  const bottom = module.bottomPutty || module.width || 0;
+  return Math.ceil(top / 300) + Math.ceil(bottom / 300);
+}
+
+function assemblyParts(module, fittings) {
+  const hingePairs = fittings.standard + fittings.right + fittings.wide + fittings.offset;
+  const channelPairs = fittings.slides + fittings.metabox + Number(fittings.pullout);
+  const basketFronts = fittings.basketFronts + Number(fittings.pullout);
+  // Hinges and separate channels are ordered in pairs. Tandem boxes use their panel and fascia allowance.
+  const fittingScrews = 12 * hingePairs + 8 * channelPairs + 18 * fittings.tandem + 8 * basketFronts;
+
+  if (upperKinds.has(module.kind)) {
+    const screws = puttyScrews(module);
+    return [['50 mm screw', screws], ['30 mm screw', screws], ['25 mm screw', 8], ['5/8″ screw', fittingScrews]];
+  }
+
+  const hardwareUnits = baseHardwareUnits(module, fittings);
+  const brackets = (module.frameVerticals || 0) + 2 * hardwareUnits;
+  const bracketScrews = 2 * brackets;
+  const joins = Number(module.leftJoin === 'frame') + Number(module.rightJoin === 'frame');
+  const fixing = frameFixing(module, hardwareUnits);
+  const frameScrews = { hardware: 8, door: 4, none: 0 }[fixing];
+  return [
+    ['1 × 1 L bracket', brackets], ['36 mm screw', frameScrews],
+    ['30 mm screw', 3 * joins], ['25 mm screw', bracketScrews], ['5/8″ screw', fittingScrews + bracketScrews],
+  ];
+}
+
+export function missingDetails(module, semiModular = false) {
   const missing = [];
+  const workshop = semiModular && isFittedCabinet(module.kind);
+  const fittings = fittingCounts(module, workshop);
+  const knownBasketDrawers = workshop && module.drawerSystem !== 'tandem' && (fittings.kitBaskets || fittings.basketFronts);
   if (!module.id.trim() || module.kind === 'unknown') missing.push('cabinet type');
-  for (const field of ['doors', 'drawers', 'shelves', 'handles']) {
+  for (const field of ['doors', 'shelves']) {
     if (module[field] === '') missing.push(field);
   }
-  if (module.doors > 0 && !module.hinge) missing.push('hinge type');
-  if (module.drawers > 0 && !module.slide) missing.push('channel length');
+  if (module.drawers === '' && !knownBasketDrawers) missing.push('drawers');
+  if (!workshop && module.handles === '') missing.push('handles');
+  if (!workshop && module.doors > 0 && !module.hinge) missing.push('hinge type');
+  if (!module.slide && (fittings.slides || fittings.metabox || fittings.tandem || module.drawers > 0)) missing.push('channel length');
   if (module.basket && !basketDimensions(module.basketSize)) missing.push('basket width × depth');
-  if ((module.pulloutSize || module.pulloutSlide) && !basketDimensions(module.pulloutSize)) missing.push('pullout width × depth');
+  if ((module.pulloutSize || module.pulloutSlide) && !basketDimensions(module.pulloutSize)) {
+    missing.push('pullout width × depth');
+  }
+  if (workshop && fittings.pullout && !module.pulloutSlide) missing.push('pullout channel length');
+  if (workshop && upperKinds.has(module.kind) && (!module.topPutty || !module.bottomPutty) && !module.width) {
+    missing.push('cabinet width or both putty lengths');
+  }
+  if (workshop && baseKinds.has(module.kind)) {
+    if (!Number.isInteger(module.frameVerticals)) missing.push('frame verticals');
+    const hardwareUnits = baseHardwareUnits(module, fittings);
+    if (module.frameFixing === 'hardware' && hardwareUnits === 0 && !Number.isInteger(module.hardwareUnits)) {
+      missing.push('hardware units for brackets');
+    }
+    if (hardwareUnits > 0 || frameFixing(module, hardwareUnits) === 'hardware') {
+      if (!module.leftJoin) missing.push('left side join');
+      if (!module.rightJoin) missing.push('right side join');
+    }
+  }
   return missing;
 }
 
-export function assemble(modules, rules, extras) {
+export function assemble(modules, rules, extras, semiModular = false, { includeKitchenConsumables = true } = {}) {
   const items = new Map();
   const add = (item, unit, quantity, source, confirmed) => {
     if (!quantity) return;
-    const key = JSON.stringify([item.toLowerCase().trim(), unit]);
+    const name = semiModular ? hardwareNameKey(item) : item.toLowerCase().trim();
+    const key = JSON.stringify([name, unit]);
     const row = items.get(key) ?? { item, unit, quantity: 0, draftQuantity: 0, sources: new Set() };
     row.quantity += quantity;
     if (!confirmed) row.draftQuantity += quantity;
@@ -68,23 +194,12 @@ export function assemble(modules, rules, extras) {
   };
 
   for (const module of modules) {
-    const counts = {
-      standard: module.hinge === 'standard' ? module.doors : 0,
-      right: module.hinge === 'right' ? module.doors : 0,
-      wide: module.hinge === 'wide' ? module.doors : 0,
-      offset: module.hinge === 'offset' ? module.doors : 0,
-      handles: module.handles,
-      shelves: module.shelves,
-      slides: module.slide && module.drawerSystem === 'slides' ? module.drawers : 0,
-      tandem: module.slide && module.drawerSystem === 'tandem' ? module.drawers : 0,
-      metabox: module.slide && module.drawerSystem === 'metabox' ? module.drawers : 0,
-      microwave: Number(module.microwave),
-      modules: Number(module.kind !== 'unknown' && module.kind !== 'appliance'),
-    };
+    const workshop = semiModular && isFittedCabinet(module.kind);
+    const counts = fittingCounts(module, workshop);
     if (module.basket) {
       const size = basketDimensions(module.basketSize);
       if (size) {
-        for (const style of ['4″ plain', '6″ plain', '8″ Thali']) {
+        for (const style of basketStyles) {
           add(size + ' basket, ' + style, 'pc', 1, module.id, module.confirmed);
         }
         add('PVC cutlery tray', 'pc', 1, module.id, module.confirmed);
@@ -93,18 +208,33 @@ export function assemble(modules, rules, extras) {
     const pullout = basketDimensions(module.pulloutSize);
     if (pullout) {
       add(pullout + ' 3-shelf bottle pullout', 'set', 1, module.id, module.confirmed);
-      if (module.pulloutSlide) {
-        add(module.pulloutSlide + '″ pullout channel', 'pair', 1, module.id, module.confirmed);
-      }
+    }
+    if (module.pulloutSlide && (pullout || workshop)) {
+      add(module.pulloutSlide + '″ pullout channel', 'pair', 1, module.id, module.confirmed);
     }
     for (const rule of rules) {
-      add(rule.item.replaceAll('{length}', module.slide), rule.unit, counts[rule.source] * rule.rate,
-          module.id, module.confirmed);
+      if (!module.slide && channelSources.includes(rule.source)) continue;
+      let item = rule.item;
+      if (workshop && rule.source === 'shelves' && item === 'Shelf support') item = shelfBottomItem;
+      if (workshop && rule.source === 'offset' && item === '8 hinge') item = '8° hinge';
+      add(item.replaceAll('{length}', module.slide), rule.unit, counts[rule.source] * rule.rate, module.id, module.confirmed);
+    }
+    if (workshop) {
+      for (const [item, quantity] of assemblyParts(module, counts)) {
+        add(item, 'pc', quantity, module.id, module.confirmed);
+      }
     }
   }
   for (const extra of extras) {
     const source = extra.cabinetId ? extra.cabinetId + ' (manual)' : 'Manual';
     add(extra.item, extra.unit, extra.quantity, source, true);
+  }
+  if (semiModular && includeKitchenConsumables && modules.some(module => isFittedCabinet(module.kind))) {
+    const existing = new Set([...items.values()].map(row => hardwareNameKey(row.item)));
+    const confirmed = modules.every(module => module.confirmed);
+    for (const item of kitchenConsumables) {
+      if (!existing.has(hardwareNameKey(item))) add(item, 'pc', 1, 'Kitchen', confirmed);
+    }
   }
   return [...items.values()].map(row => ({ ...row, sources: [...row.sources] }));
 }

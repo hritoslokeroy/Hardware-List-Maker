@@ -17,7 +17,7 @@ import (
 )
 
 const productName = "Kitchen Hardware Maker"
-const version = "2.0.0"
+const version = "2.2.0"
 
 //go:embed web
 var appFiles embed.FS
