@@ -4,7 +4,7 @@ const idPattern = /\bC\s*[-–.:]?\s*(\d{1,3})\b/gi;
 const inch = '(?:["″”]|in(?:ches)?\\b)';
 const dimension = '(\\d{1,2}(?:\\.\\d+)?\\s*[x×]\\s*\\d{1,2}(?:\\.\\d+)?)';
 const propertyLabels = {
-  kind: 'Cabinet type', width: 'Width', depth: 'Depth', doors: 'Doors', drawers: 'Drawers',
+  kind: 'Cabinet type', width: 'Width', depth: 'Depth', height: 'Height', doors: 'Doors', drawers: 'Drawers',
   shelves: 'Shelves', handles: 'Handles', hinge: 'Hinge type', slide: 'Drawer hardware length',
   drawerSystem: 'Drawer hardware', basketSize: 'Basket size', pulloutSize: 'Bottle pullout size',
   pulloutSlide: 'Pullout channel length', microwave: 'Microwave bracket',
@@ -87,7 +87,7 @@ function extractDetails(text, details, warnings) {
 
   const kindRules = [
     ['sink', /\bsink\b/i], ['wall-corner', /\b(?:upper|wall|overhead)\s+corner\b/i], ['corner', /\bcorner\b/i],
-    ['wall', /\b(?:wall|overhead)\s+(?:cabinet|unit)\b/i],
+    ['wall', /\b(?:upper|wall|overhead)\s+(?:cabinet|unit)\b/i],
     ['drawer', /\b3\s*D\b(?!\s*basket)|\b(?:drawer\s+(?:stack|unit)|tandem)\b/i],
     ['base', /\bbase\s+(?:cabinet|unit)\b/i],
     ['appliance', /\b(?:appliance\s+space|open\s+microwave\s+shelf)\b/i],
@@ -96,7 +96,7 @@ function extractDetails(text, details, warnings) {
   if (!details.kind && details.drawers > 0 && !details.doors) details.kind = 'drawer';
   if (!details.kind) delete details.kind;
 
-  for (const [field, names] of [['width', 'width|w'], ['depth', 'depth|dep|dip|d']]) {
+  for (const [field, names] of [['width', 'width|w'], ['depth', 'depth|dep|dip|d'], ['height', 'height|h']]) {
     const pattern = new RegExp('\\b(?:' + names + ')\\s*[-:=]?\\s*(\\d{2,5})\\s*(?:mm)?\\b', 'gi');
     set(field, numbers(pattern, 12000).filter(value => value >= 50));
   }
@@ -122,7 +122,10 @@ function extractDetails(text, details, warnings) {
     const after = [...text.matchAll(new RegExp('\\b' + pattern + '\\s*[:=]?\\s*' + dimension, 'gi'))];
     set(field, [...before, ...after].map(match => basketDimensions(match[1])).filter(Boolean));
   }
-  if (details.basketSize) details.basket = true;
+  if (details.basketSize) {
+    details.basket = true;
+    details.kind ??= 'drawer';
+  }
   set('pulloutSlide', numbers(new RegExp(
     '\\b(\\d{1,2})\\s*' + inch + '\\s+(?:bottle\\s+)?pull[ -]?out\\s+channels?\\b', 'gi',
   ), 60).filter(value => value > 0));
@@ -131,7 +134,7 @@ function extractDetails(text, details, warnings) {
 
 function description(field, value) {
   if (field === 'kind') return kinds[value];
-  if (field === 'width' || field === 'depth') return value + ' mm';
+  if (field === 'width' || field === 'depth' || field === 'height') return value + ' mm';
   if (field === 'slide' || field === 'pulloutSlide') return value + '″';
   if (field === 'drawerSystem' || field === 'hinge') return fittingNames[value];
   if (field === 'microwave') return 'Include';
@@ -174,121 +177,175 @@ export function cabinetFromLabel(label) {
   return applyCabinetScan(draft, readCabinet([label.line], label.id));
 }
 
-// Find long ink strokes in a reduced image. Four connected strokes must surround a label
-// before the app suggests a cabinet area. Users can replace the area on irregular sketches.
+// Find closed outlines from ink strokes on the photographed page, including sloped edges.
+// A cabinet callout can identify the outline, but is not required to propose one.
 export function findCabinetAreas(canvas, labels, bounds) {
   const reduced = document.createElement('canvas');
-  const scale = Math.min(1, 600 / Math.max(canvas.width, canvas.height));
+  const scale = Math.min(1, 800 / Math.max(canvas.width, canvas.height));
   reduced.width = Math.max(1, Math.round(canvas.width * scale));
   reduced.height = Math.max(1, Math.round(canvas.height * scale));
   const ctx = reduced.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(canvas, 0, 0, reduced.width, reduced.height);
   const { width, height, data } = ctx.getImageData(0, 0, reduced.width, reduced.height);
-  const gray = new Uint8Array(width * height);
-  for (let i = 0; i < gray.length; i++) gray[i] = data[4 * i];
-  const across = strokeSegments(width, height, (x, y) => gray[y * width + x] < 134);
-  const down = strokeSegments(height, width, (y, x) => gray[y * width + x] < 134);
+  const ink = inkMask(data, width, height);
+  const across = strokeSegments(width, height, (x, y) =>
+    ink[y * width + x] || (y > 0 && ink[(y - 1) * width + x]) || (y + 1 < height && ink[(y + 1) * width + x]));
+  const down = strokeSegments(height, width, (y, x) =>
+    ink[y * width + x] || (x > 0 && ink[y * width + x - 1]) || (x + 1 < width && ink[y * width + x + 1]));
   const local = labels.map(label => ({
     id: label.id,
     x: (label.x - bounds.x) / bounds.w * width,
     y: (label.y - bounds.y) / bounds.h * height,
   }));
+  const normalize = box => ({
+    x: bounds.x + box.x / width * bounds.w, y: bounds.y + box.y / height * bounds.h,
+    w: box.w / width * bounds.w, h: box.h / height * bounds.h,
+  });
   const areas = new Map();
+  const labelled = [];
   for (const { id, x, y } of local) {
     const box = outlineAround(x, y, across, down, width, height);
     if (!box || local.some(other => other.id !== id && inside(box, other.x, other.y))) continue;
-    areas.set(id, {
-      x: bounds.x + box.x / width * bounds.w, y: bounds.y + box.y / height * bounds.h,
-      w: box.w / width * bounds.w, h: box.h / height * bounds.h,
-    });
+    areas.set(id, normalize(box));
+    labelled.push(box);
   }
-  const unlabelled = [];
-  if (labels.length === 0) {
-    const candidates = new Map();
-    for (let y = .10; y < .95; y += .07) {
-      for (let x = .10; x < .95; x += .07) {
-        const box = outlineAround(x * width, y * height, across, down, width, height);
-        if (!box || box.w * box.h < width * height * .012) continue;
-        candidates.set([box.x, box.y, box.w, box.h].join(','), box);
-      }
+  const candidates = new Map();
+  for (let y = .06; y < .96; y += .045) {
+    for (let x = .06; x < .96; x += .045) {
+      const box = outlineAround(x * width, y * height, across, down, width, height);
+      if (!box || box.w * box.h < width * height * .005 || labelled.some(other => overlapsBox(box, other))) continue;
+      const key = [box.x, box.y, box.w, box.h].map(value => Math.round(value / 4)).join(',');
+      const candidate = candidates.get(key);
+      if (candidate) candidate.votes++;
+      else candidates.set(key, { box, votes: 1 });
     }
-    const size = box => box.w * box.h;
-    const intersects = (a, b) => {
-      const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
-      const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-      return w > 0 && h > 0 && w * h > Math.min(size(a), size(b)) * .18;
-    };
-    const accepted = [];
-    for (const box of [...candidates.values()].sort((a, b) => size(b) - size(a))) {
-      if (!accepted.some(other => intersects(box, other))) accepted.push(box);
-      if (accepted.length === 24) break;
-    }
-    for (const box of accepted) unlabelled.push({
-      x: bounds.x + box.x / width * bounds.w, y: bounds.y + box.y / height * bounds.h,
-      w: box.w / width * bounds.w, h: box.h / height * bounds.h,
-    });
   }
-  return { areas, unlabelled };
+  const accepted = [];
+  for (const { box } of [...candidates.values()].sort((a, b) => b.votes - a.votes)) {
+    if (!accepted.some(other => overlapsBox(box, other))) accepted.push(box);
+    if (accepted.length === 24) break;
+  }
+  return { areas, unlabelled: accepted.map(normalize) };
 }
 
 function inside(area, x, y) {
   return x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h;
 }
 
+export function overlapsBox(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 && w * h > Math.min(a.w * a.h, b.w * b.h) * .3;
+}
+
+function inkMask(data, width, height) {
+  const stride = width + 1;
+  const sums = new Uint32Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let row = 0;
+    for (let x = 0; x < width; x++) {
+      row += data[4 * (y * width + x)];
+      sums[(y + 1) * stride + x + 1] = sums[y * stride + x + 1] + row;
+    }
+  }
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const top = Math.max(0, y - 9);
+    const bottom = Math.min(height, y + 10);
+    for (let x = 0; x < width; x++) {
+      const left = Math.max(0, x - 9);
+      const right = Math.min(width, x + 10);
+      const sum = sums[bottom * stride + right] - sums[top * stride + right] -
+        sums[bottom * stride + left] + sums[top * stride + left];
+      const i = y * width + x;
+      mask[i] = data[4 * i] + 22 < sum / ((right - left) * (bottom - top));
+    }
+  }
+  return mask;
+}
+
+const lineAt = (line, along) => line.position + line.slope * along;
+
 function strokeSegments(length, rows, ink) {
   const segments = [];
-  const minimum = Math.max(16, length * .065);
-  for (let position = 0; position < rows; position++) {
-    let start = -1;
-    let end = -1;
-    let pixels = 0;
-    const save = () => {
-      const span = end - start + 1;
-      if (span >= minimum && pixels >= span * .77) segments.push({ start, end, position, span });
-    };
-    for (let i = 0; i < length; i++) {
-      if (!ink(i, position)) continue;
-      if (start === -1 || i - end > 4) {
-        if (start !== -1) save();
-        start = i;
-        pixels = 0;
+  const minimum = Math.max(22, length * .048);
+  for (let step = -7; step <= 7; step++) {
+    const slope = step * .04;
+    const offset = Int16Array.from({ length }, (_, i) => Math.round(i * slope));
+    const skew = offset[length - 1];
+    for (let position = -Math.max(0, skew); position < rows - Math.min(0, skew); position++) {
+      let start = -1;
+      let end = -1;
+      let pixels = 0;
+      const save = () => {
+        const span = end - start + 1;
+        if (span >= minimum && pixels >= span * .77) segments.push({ start, end, position, slope, span, pixels });
+      };
+      for (let i = 0; i < length; i++) {
+        const row = position + offset[i];
+        if (row < 0 || row >= rows || !ink(i, row)) continue;
+        if (start === -1 || i - end > 5) {
+          if (start !== -1) save();
+          start = i;
+          pixels = 0;
+        }
+        pixels++;
+        end = i;
       }
-      pixels++;
-      end = i;
+      if (start !== -1) save();
     }
-    if (start !== -1) save();
   }
 
   const distinct = [];
-  for (const segment of segments.sort((a, b) => b.span - a.span)) {
-    if (distinct.length >= 120) break;
-    const overlaps = candidate => Math.abs(candidate.position - segment.position) <= 4 &&
-      Math.min(candidate.end, segment.end) - Math.max(candidate.start, segment.start) >= segment.span * .75;
+  for (const segment of segments.sort((a, b) => b.pixels - a.pixels)) {
+    if (distinct.length >= 140) break;
+    const overlaps = candidate => {
+      const start = Math.max(candidate.start, segment.start);
+      const end = Math.min(candidate.end, segment.end);
+      return end - start + 1 >= segment.span * .7 &&
+        Math.abs(lineAt(candidate, start) - lineAt(segment, start)) <= 6 &&
+        Math.abs(lineAt(candidate, end) - lineAt(segment, end)) <= 6;
+    };
     if (!distinct.some(overlaps)) distinct.push(segment);
   }
   return distinct;
 }
 
 function outlineAround(x, y, across, down, width, height) {
-  const near = (segments, axis, label, side) => segments
-    .filter(line => label >= line.start - 5 && label <= line.end + 5 && (line.position - axis) * side > 7)
-    .sort((a, b) => Math.abs(a.position - axis) - Math.abs(b.position - axis)).slice(0, 5);
-  const covered = (line, start, end) => line.start - 8 <= start && line.end + 8 >= end;
+  const near = (segments, axis, along, side) => segments
+    .filter(line => along >= line.start - 8 && along <= line.end + 8 && (lineAt(line, along) - axis) * side > 7)
+    .sort((a, b) => Math.abs(lineAt(a, along) - axis) - Math.abs(lineAt(b, along) - axis)).slice(0, 5);
+  const covered = (line, point) => line.start - 10 <= point && point <= line.end + 10;
+  const corner = (horizontal, vertical) => {
+    const px = (vertical.position + vertical.slope * horizontal.position) / (1 - vertical.slope * horizontal.slope);
+    const py = lineAt(horizontal, px);
+    if (covered(horizontal, px) && covered(vertical, py)) return { x: px, y: py };
+  };
   const top = near(across, y, x, -1);
   const bottom = near(across, y, x, 1);
   const left = near(down, x, y, -1);
   const right = near(down, x, y, 1);
   let best;
   for (const a of top) for (const b of bottom) {
-    const h = b.position - a.position;
-    if (h < 19 || h > height * .7) continue;
+    const y1 = lineAt(a, x);
+    const h = lineAt(b, x) - y1;
+    if (h < 22 || h > height * .65) continue;
     for (const c of left) for (const d of right) {
-      const w = d.position - c.position;
-      if (w < 19 || w > width * .75 || (best && w * h >= best.w * best.h)) continue;
-      if (covered(a, c.position, d.position) && covered(b, c.position, d.position) &&
-          covered(c, a.position, b.position) && covered(d, a.position, b.position)) {
-        best = { x: c.position, y: a.position, w, h };
-      }
+      const x1 = lineAt(c, y);
+      const w = lineAt(d, y) - x1;
+      if (w < 22 || w > width * .7) continue;
+      const topLeft = corner(a, c);
+      const topRight = corner(a, d);
+      const bottomLeft = corner(b, c);
+      const bottomRight = corner(b, d);
+      if (!topLeft || !topRight || !bottomLeft || !bottomRight) continue;
+      // Average the opposite corners so every seed in this outline gives the same box.
+      const leftX = Math.max(0, (topLeft.x + bottomLeft.x) / 2);
+      const rightX = Math.min(width, (topRight.x + bottomRight.x) / 2);
+      const topY = Math.max(0, (topLeft.y + topRight.y) / 2);
+      const bottomY = Math.min(height, (bottomLeft.y + bottomRight.y) / 2);
+      const box = { x: leftX, y: topY, w: rightX - leftX, h: bottomY - topY };
+      if (box.w >= 22 && box.h >= 22 && (!best || box.w * box.h < best.w * best.h)) best = box;
     }
   }
   return best;

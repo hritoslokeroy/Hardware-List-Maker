@@ -220,7 +220,12 @@ function renderHardware() {
     node('span', item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked',
       'badge ' + (item.draftQuantity ? 'draft' : 'reviewed')),
   ]));
-  if (!rows.length) rows.push(tableRow('No hardware yet', ['—', '—', 'Enter cabinet fittings or add an item.', '']));
+  if (!rows.length) {
+    const hint = project.modules.length
+      ? 'Choose each cabinet’s type and fittings in the layout to calculate its hardware.'
+      : 'Import a sketch, draw a cabinet or add an item.';
+    rows.push(tableRow('No hardware yet', ['—', '—', hint, '']));
+  }
   $('hardware-rows').replaceChildren(...rows);
   const manual = project.extras.flatMap((item, index) => filter && item.cabinetId !== filter ? []
     : [button(item.item + ' · ' + item.quantity + ' ' + item.unit, 'button outline compact', () => editItem(index))]);
@@ -614,14 +619,18 @@ async function scanSketch(area = wholePlan, cabinetId = '') {
     const result = await convertPhoto(photo, active, job.signal, status, area, cabinetId);
     job.signal.throwIfAborted();
     const found = result.annotations.length - project.annotations.length;
+    const changed = project.modules !== result.modules || project.annotations !== result.annotations;
     project.modules = result.modules;
     project.annotations = result.annotations;
-    $('underlay').checked = !project.modules.length && !project.annotations.length;
-    persist(true);
+    if (!project.modules.length) $('underlay').checked = true;
+    else if (result.added && area === wholePlan) $('underlay').checked = false;
+    if (changed) persist(true);
     render();
     status(result.message || (
-      result.added + ' cabinet' + (result.added === 1 ? '' : 's') + ' added · ' + found +
-      ' measurements or notes placed. Toggle the original sketch to check the reading.'
+      project.modules.length
+        ? result.added + ' cabinet' + (result.added === 1 ? '' : 's') + ' added · ' + found +
+          ' measurements or notes placed. Review the cabinet types, measurements and fittings.'
+        : 'No cabinets were found. Use Read area on one cabinet or draw its outline to start the layout.'
     ));
   } catch (error) {
     status(error.message || 'Could not read the photo. Try selecting a smaller area.');

@@ -12,7 +12,7 @@ Use Windows **Settings → Apps → Installed apps** to uninstall. The installer
 
 ## From photo to hardware list
 
-1. **Import a sketch.** Choose a JPG, PNG, WebP or BMP image. The app traces cabinet boxes and places recognized measurements and writing on the layout. Select **English + Bengali** and convert again when the sketch uses both languages.
+1. **Import a sketch.** Choose a JPG, PNG, WebP or BMP image. The app suggests editable cabinet outlines even if the handwritten IDs are unreadable. It places recognized measurements and writing on the layout. Reimporting the supplied L-shaped example opens its previously reviewed trace and fitting selections as a draft. Select **English + Bengali** and convert again when other sketches use both languages.
 2. Turn on **Show original sketch** to compare with the photo. Move and resize the boxes, draw missing cabinets, and add or correct annotations. **Read area** scans a smaller piece of the drawing. A dimension annotation can update the width, depth or height of a selected cabinet.
 3. Open each cabinet to review its dimensions, doors, drawers, shelves and fittings. Use 0 for an unused count and leave uncertain details as a draft. Choose your actual hinge types, basket sizes and channel lengths.
 4. Check the **Hardware list** for the whole project or one cabinet. Edit the hardware rules and add fittings or fasteners as needed. Use **Export CSV** for Excel and **Export layout PNG** for the clean drawing. Review all cabinets and job-specific fittings before marking the list checked.

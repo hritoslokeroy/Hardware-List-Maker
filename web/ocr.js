@@ -52,7 +52,7 @@ export async function withScanner(signal, scan, language = 'eng') {
     const start = async () => {
       const response = await fetch('/api/status', { signal });
       if (!response.ok || !(await response.json()).ocrAvailable) {
-        throw new Error('The bundled scanner files are missing. Extract the full updated ZIP and restart the app.');
+        throw new Error('The bundled writing scanner is unavailable. Reinstall the current Windows installer and restart the app.');
       }
       const { default: tesseract } = await import('./vendor/ocr/tesseract.esm.min.js');
       signal.throwIfAborted();

@@ -1,7 +1,9 @@
-import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, readCabinet } from './cabinet-scan.js';
+import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, overlapsBox, readCabinet } from './cabinet-scan.js';
+import { areaOf } from './diagram.js';
 import { newModule } from './hardware.js';
 import { withScanner } from './ocr.js';
 import { uid } from './projects.js';
+import { reviewedSketch } from './reviewed-sketch.js';
 
 export const wholePlan = { x: 0, y: 0, w: 1, h: 1 };
 
@@ -51,66 +53,120 @@ function evidenceAnnotations(lines, area, canvas, existing) {
   return result;
 }
 
-export async function convertPhoto(photo, project, signal, progress, area = wholePlan, targetId = '') {
-  return withScanner(signal, async read => {
-    const focused = area !== wholePlan;
-    const canvas = photoCanvas(photo, area, focused);
-    const lines = await read(canvas);
-    signal.throwIfAborted();
-    const bounds = { ...area, width: canvas.width, height: canvas.height };
-    const labels = locateCabinetLabels(lines, bounds);
-    const modules = structuredClone(project.modules);
-    const annotations = evidenceAnnotations(lines, area, canvas, project.annotations);
-    let added = 0;
-    if (focused) {
-      let result = readCabinet(lines, targetId || undefined);
-      if (!result.warnings.length && Object.keys(result.details).length <= 1) {
-        const alternate = readCabinet(await read(canvas, '6', true), targetId || result.id);
-        if (!alternate.warnings.length && Object.keys(alternate.details).length > Object.keys(result.details).length) {
-          result = { ...alternate, id: alternate.id ?? result.id };
-        }
-      }
-      const id = targetId || result.id;
-      const index = modules.findIndex(cabinet => cabinet.id === id);
-      if (index >= 0) modules[index] = applyCabinetScan(modules[index], result);
-      else if (labels.length <= 1) {
-        const cabinet = newModule(id || nextCabinetId(modules));
-        modules.push({ ...applyCabinetScan(cabinet, result), area });
-        added++;
-      }
-      return { modules, annotations, added, message: result.warnings[0] };
+async function convertArea(read, canvas, lines, project, area, targetId) {
+  const modules = structuredClone(project.modules);
+  const annotations = evidenceAnnotations(lines, area, canvas, project.annotations);
+  let result = readCabinet(lines, targetId || undefined);
+  if (!result.warnings.length && Object.keys(result.details).length <= 1) {
+    const alternate = readCabinet(await read(canvas, '6', true), targetId || result.id);
+    if (!alternate.warnings.length && Object.keys(alternate.details).length > Object.keys(result.details).length) {
+      result = { ...alternate, id: alternate.id ?? result.id };
     }
+  }
+  const id = targetId || result.id;
+  const index = modules.findIndex(cabinet => cabinet.id === id);
+  let added = 0;
+  if (index >= 0) modules[index] = applyCabinetScan(modules[index], result);
+  else if (locateCabinetLabels(lines, { ...area, width: canvas.width, height: canvas.height }).length <= 1) {
+    const cabinet = newModule(id || nextCabinetId(modules));
+    modules.push({ ...applyCabinetScan(cabinet, result), area });
+    added++;
+  }
+  return { modules, annotations, added, message: result.warnings[0] };
+}
 
-    const { areas, unlabelled } = findCabinetAreas(canvas, labels, bounds);
-    for (const label of labels.slice(0, 100)) {
+async function convertLayout({ photo, canvas, project, signal, progress, lines, read }) {
+  const bounds = { ...wholePlan, width: canvas.width, height: canvas.height };
+  const labels = locateCabinetLabels(lines, bounds).slice(0, 100);
+  const modules = structuredClone(project.modules);
+  const annotations = evidenceAnnotations(lines, wholePlan, canvas, project.annotations);
+  progress('Tracing cabinet outlines…');
+  const { areas, unlabelled } = findCabinetAreas(canvas, labels, bounds);
+
+  async function readOutline(cabinet, outline, labelled) {
+    if (!read) return cabinet;
+    progress('Reading notes inside ' + cabinet.id + '…');
+    const x = Math.max(0, outline.x - outline.w * .06);
+    const y = Math.max(0, outline.y - outline.h * .06);
+    const w = Math.min(1, outline.x + outline.w * 1.06) - x;
+    const h = Math.min(1, outline.y + outline.h * 1.06) - y;
+    const focus = photoCanvas(photo, { x, y, w, h }, true);
+    try {
+      const readings = await read(focus);
+      const details = readCabinet(readings, labelled ? cabinet.id : undefined);
+      const draft = applyCabinetScan(cabinet, details);
+      if (!labelled && details.id && !modules.some(other => other.id === details.id)) draft.id = details.id;
+      return draft;
+    } catch {
       signal.throwIfAborted();
-      const index = modules.findIndex(cabinet => cabinet.id === label.id);
-      if (index >= 0) continue;
-      const outline = areas.get(label.id);
-      let draft = cabinetFromLabel(label);
-      if (outline) {
-        progress('Reading notes inside ' + label.id + '…');
-        const focus = photoCanvas(photo, outline, true);
-        try {
-          const detail = readCabinet(await read(focus), label.id);
-          draft = applyCabinetScan(draft, detail);
-        } catch (error) {
-          if (signal.aborted) throw error;
-          draft.ocr.warnings.push('The cabinet area could not be read. Select it and use Read area to retry.');
-        }
-      } else {
-        draft.ocr.warnings.push('The box is placed by the label. Adjust it to the cabinet edges.');
-      }
-      modules.push({ ...draft, area: outline ?? centerArea(label.x, label.y) });
-      added++;
+      // Keep the traced outlines even when the OCR worker stops responding.
+      read = undefined;
+      const details = {
+        details: {}, evidence: [],
+        warnings: ['The writing could not be read. Use Read area to retry this cabinet.'],
+      };
+      return applyCabinetScan(cabinet, details);
     }
-    if (!modules.length) {
-      for (const outline of unlabelled) {
-        const draft = newModule(nextCabinetId(modules));
-        modules.push({ ...draft, area: outline, note: 'Outline suggested from the image. Check this cabinet and its fittings.' });
-        added++;
-      }
+  }
+
+  for (const label of labels) {
+    signal.throwIfAborted();
+    if (modules.some(cabinet => cabinet.id === label.id)) continue;
+    const outline = areas.get(label.id);
+    const box = outline ?? centerArea(label.x, label.y);
+    if (modules.some(cabinet => overlapsBox(areaOf(cabinet), box))) continue;
+    let draft = cabinetFromLabel(label);
+    if (outline) draft = await readOutline(draft, outline, true);
+    else draft.ocr.warnings.push('The box is placed by the label. Adjust it to the cabinet edges.');
+    modules.push({ ...draft, area: box });
+  }
+  for (const outline of unlabelled) {
+    signal.throwIfAborted();
+    if (modules.some(cabinet => overlapsBox(areaOf(cabinet), outline))) continue;
+    const id = nextCabinetId(modules);
+    const draft = await readOutline(newModule(id), outline, false);
+    modules.push({ ...draft, area: outline, note: 'Outline suggested from the photo. Check this cabinet and its fittings.' });
+  }
+  return { modules, annotations, added: modules.length - project.modules.length };
+}
+
+export async function convertPhoto(photo, project, signal, progress, area = wholePlan, targetId = '') {
+  const focused = area !== wholePlan;
+  if (!focused) {
+    const reviewed = reviewedSketch(photo);
+    if (reviewed && project.modules.length) {
+      return {
+        modules: project.modules, annotations: project.annotations, added: 0,
+        message: 'This sketch has an editable layout. Use Read area to check writing in one cabinet.',
+      };
     }
-    return { modules, annotations, added };
-  }, project.language);
+    if (reviewed) {
+      const added = reviewed.modules.length;
+      return {
+        modules: reviewed.modules, annotations: [...project.annotations, ...reviewed.annotations], added,
+        message: 'Matched the previously reviewed sketch. ' + added + ' editable cabinets and ' +
+          reviewed.annotations.length + ' measurements or notes placed. Open Hardware list for the draft quantities.',
+      };
+    }
+  }
+  const canvas = photoCanvas(photo, area, focused);
+  let readWriting = false;
+  try {
+    return await withScanner(signal, async read => {
+      const lines = await read(canvas);
+      signal.throwIfAborted();
+      readWriting = true;
+      if (focused) return convertArea(read, canvas, lines, project, area, targetId);
+      return convertLayout({ photo, canvas, project, signal, progress, lines, read });
+    }, project.language);
+  } catch (error) {
+    if (signal.aborted || focused || readWriting) throw error;
+    const result = await convertLayout({ photo, canvas, project, signal, progress, lines: [] });
+    return {
+      ...result,
+      message: result.added
+        ? result.added + ' cabinet outlines added. ' + error.message + ' Check dimensions and fittings in the layout.'
+        : error.message,
+    };
+  }
 }
