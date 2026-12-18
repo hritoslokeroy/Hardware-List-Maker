@@ -1,4 +1,4 @@
-import { basketDimensions, kinds, newModule } from './hardware.js';
+import { basketDimensions, basketKitPattern, bottlePulloutPattern, kinds, newModule } from './hardware.js';
 
 const idPattern = /\bC\s*[-–.:]?\s*(\d{1,3})\b/gi;
 const inch = '(?:["″”]|in(?:ches)?\\b)';
@@ -6,7 +6,8 @@ const dimension = '(\\d{1,2}(?:\\.\\d+)?\\s*[x×]\\s*\\d{1,2}(?:\\.\\d+)?)';
 const propertyLabels = {
   kind: 'Cabinet type', width: 'Width', depth: 'Depth', height: 'Height', doors: 'Doors', drawers: 'Drawers',
   shelves: 'Shelves', handles: 'Handles', hinge: 'Hinge type', slide: 'Drawer hardware length',
-  drawerSystem: 'Drawer hardware', basketSize: 'Basket size', pulloutSize: 'Bottle pullout size',
+  drawerSystem: 'Drawer hardware', basket: '3-basket kit', basketSize: 'Basket size',
+  pullout: 'Bottle pullout', pulloutSize: 'Bottle pullout size',
   pulloutSlide: 'Pullout channel length', microwave: 'Microwave bracket',
 };
 const fittingNames = {
@@ -109,10 +110,15 @@ function extractDetails(text, details, warnings) {
     '\\b(\\d{1,2})\\s*' + inch + '\\s*(?:drawer\\s+)?(channels?|tandem|metabox)\\b', 'gi',
   ))].filter(match => !/\bpull[ -]?out\b/i.test(text.slice(text.lastIndexOf('\n', match.index) + 1, match.index)));
   set('slide', drawerParts.map(match => Number(match[1])).filter(value => value > 0 && value <= 60));
-  set('drawerSystem', drawerParts.map(match => {
+  const systems = drawerParts.map(match => {
     const type = match[2].toLowerCase();
     return type.startsWith('channel') ? 'slides' : type;
-  }));
+  });
+  if (!systems.length) {
+    if (/\btandem\b|\bT\.?\s*D\.?\s*[-:=]\s*\d{1,2}\b/i.test(text)) systems.push('tandem');
+    if (/\bmetabox\b/i.test(text)) systems.push('metabox');
+  }
+  set('drawerSystem', systems);
 
   for (const [field, pattern] of [
     ['basketSize', '(?:3d\\s+basket|basket\\s+(?:kit|set))'],
@@ -122,13 +128,17 @@ function extractDetails(text, details, warnings) {
     const after = [...text.matchAll(new RegExp('\\b' + pattern + '\\s*[:=]?\\s*' + dimension, 'gi'))];
     set(field, [...before, ...after].map(match => basketDimensions(match[1])).filter(Boolean));
   }
-  if (details.basketSize) {
+  if (details.basketSize || basketKitPattern.test(text)) {
     details.basket = true;
     details.kind ??= 'drawer';
   }
   set('pulloutSlide', numbers(new RegExp(
     '\\b(\\d{1,2})\\s*' + inch + '\\s+(?:bottle\\s+)?pull[ -]?out\\s+channels?\\b', 'gi',
   ), 60).filter(value => value > 0));
+  if (details.pulloutSize || details.pulloutSlide || bottlePulloutPattern.test(text)) {
+    details.pullout = true;
+    details.kind ??= 'base';
+  }
   if (/\bmicrowave\s+(?:shelf\s+)?brackets?\b/i.test(text)) details.microwave = true;
 }
 
@@ -137,7 +147,7 @@ function description(field, value) {
   if (field === 'width' || field === 'depth' || field === 'height') return value + ' mm';
   if (field === 'slide' || field === 'pulloutSlide') return value + '″';
   if (field === 'drawerSystem' || field === 'hinge') return fittingNames[value];
-  if (field === 'microwave') return 'Include';
+  if (field === 'microwave' || field === 'basket' || field === 'pullout') return 'Include';
   return value;
 }
 
@@ -150,11 +160,7 @@ export function applyCabinetScan(module, result) {
     const empty = old === '' || old === undefined ||
       (field === 'kind' && old === 'unknown') ||
       (field === 'drawerSystem' && !module.slide && old === 'slides') ||
-      (field === 'microwave' && old === false) || (field === 'basket' && old === false);
-    if (field === 'basket') {
-      if (!module.confirmed && empty && updated.basketSize === result.details.basketSize) updated.basket = value;
-      continue;
-    }
+      ((field === 'microwave' || field === 'basket' || field === 'pullout') && old === false);
     const display = propertyLabels[field] + ' · ' + description(field, value);
     readings.push(display);
     if (!module.confirmed && empty) updated[field] = value;

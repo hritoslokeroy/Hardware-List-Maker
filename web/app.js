@@ -195,8 +195,9 @@ function cabinetOptions(first) {
 function calculation() {
   const modules = filter ? project.modules.filter(cabinet => cabinet.id === filter) : project.modules;
   const extras = filter ? project.extras.filter(item => item.cabinetId === filter) : project.extras;
-  const allChecked = project.modules.length > 0 && project.modules.every(cabinet => cabinet.confirmed);
   const items = assemble(modules, project.rules, extras, project.semiModular, { includeKitchenConsumables: !filter });
+  const allChecked = project.modules.length > 0 && project.modules.every(cabinet => cabinet.confirmed) &&
+    items.every(item => !item.needsSize);
   return { items, allChecked, ready: allChecked && project.checked };
 }
 
@@ -221,11 +222,11 @@ function renderHardware() {
   $('semi-modular').checked = project.semiModular;
   $('check-order-label').hidden = Boolean(filter);
   $('check-order').disabled = !allChecked;
-  $('check-order').checked = project.checked;
+  $('check-order').checked = ready;
   $('export-csv').disabled = !items.length;
   const rows = items.map(item => tableRow(item.item, [
     item.quantity, item.unit, item.sources.join(', '),
-    node('span', item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked',
+    node('span', item.needsSize ? 'Size to confirm' : item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked',
       'badge ' + (item.draftQuantity ? 'draft' : 'reviewed')),
   ]));
   if (!rows.length) {
@@ -312,7 +313,7 @@ function cabinetFromForm(form) {
     cabinet[key] = cabinetNumberFields.includes(key) && value ? Number(value) : value;
   }
   cabinet.id = cabinet.id.toUpperCase();
-  for (const key of ['microwave', 'basket']) cabinet[key] = form.has(key);
+  for (const key of ['microwave', 'basket', 'pullout']) cabinet[key] = form.has(key);
   return cabinet;
 }
 
@@ -338,7 +339,8 @@ function previewCabinetParts() {
   const missing = missingDetails(cabinet, project.semiModular);
   $('cabinet-missing').textContent = missing.length ? 'Still needed: ' + missing.join(', ') + '.'
     : items.length ? 'Confirm your choices before ordering.' : 'No fittings selected.';
-  $('cabinet-parts').replaceChildren(...items.map(item => node('li', item.item + ' · ' + item.quantity + ' ' + item.unit)));
+  $('cabinet-parts').replaceChildren(...items.map(item => node('li',
+    item.item + ' · ' + item.quantity + ' ' + item.unit + (item.needsSize ? ' · Size to confirm' : ''))));
 }
 
 cabinetForm.addEventListener('input', previewCabinetParts);

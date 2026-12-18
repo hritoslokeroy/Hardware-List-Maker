@@ -1,4 +1,4 @@
-import { baseKinds, kinds, newModule } from './hardware.js';
+import { baseKinds, basketKitPattern, bottlePulloutPattern, kinds, newModule } from './hardware.js';
 
 const measures = ['width', 'depth', 'height'];
 const code = String.raw`[CP]\s*[-–.]?\s*\d{1,3}`;
@@ -157,6 +157,19 @@ function fromParts(entry) {
   if (shelves) details.shelves = shelves;
   if (fixedShelves) warnings.push('Check which of the ' + fixedShelves + ' fixed shelves use shelf-bottom fittings.');
   if (fullSides) details.fullVerticals = 2;
+  const partNames = entry.parts.map(part => part.name).join('\n');
+  if (basketKitPattern.test(partNames)) {
+    details.basket = true;
+    details.kind ??= 'drawer';
+  }
+  if (bottlePulloutPattern.test(partNames)) {
+    details.pullout = true;
+    details.kind ??= 'base';
+    if (doors === 1) details.doors = 0;
+  }
+  const tandem = /\btandem\b/i.test(partNames);
+  const metabox = /\bmetabox\b/i.test(partNames);
+  if (tandem !== metabox) details.drawerSystem = tandem ? 'tandem' : 'metabox';
   for (const field of measures) {
     const value = entry.dimensions[field];
     if (Number.isSafeInteger(value)) details[field] = value;
@@ -188,10 +201,10 @@ export function applyCutList(cabinets, cutList, sketchHints = new Map(), linkedI
       else if (!details[field]) details[field] = value;
     }
     if (hint) {
-      for (const field of ['kind', 'name', 'note', 'drawerSystem', 'hardwareUnits', 'frameVerticals']) {
+      for (const field of ['kind', 'name', 'note', 'drawerSystem', 'hardwareUnits', 'frameVerticals', 'pullout']) {
         if (hint[field] !== undefined) details[field] = hint[field];
       }
-      if (hint.hardwareUnits && hint.kind === 'base') {
+      if (hint.pullout) {
         details.doors = 0;
         warnings.push('The sketch shows a bottle pullout. Enter its size and channel length from the fitting specification.');
       }
@@ -214,7 +227,8 @@ export function applyCutList(cabinets, cutList, sketchHints = new Map(), linkedI
       const prior = cabinet[field];
       const canFill = prior === undefined || prior === '' ||
         (field === 'kind' && prior === 'unknown') ||
-        (field === 'drawerSystem' && prior === 'slides' && !current);
+        (field === 'drawerSystem' && prior === 'slides' && (!current || automatic && !cabinet.slide)) ||
+        ((field === 'basket' || field === 'pullout') && prior === false && (!current?.cutList || automatic));
       const replaceReading = automatic && (hint?.[field] !== undefined || entry.dimensions[field] !== undefined ||
         ['doors', 'drawers', 'shelves'].includes(field));
       if ((canFill || replaceReading) && !cabinet.confirmed) {

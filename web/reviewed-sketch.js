@@ -151,7 +151,7 @@ const tandemSketch = [
     note: 'This return’s front is counted with the linked C-4 corner doors. The sketch marks 135 mm.',
   },
   {
-    name: 'Bottle pullout bay', kind: 'base', box: [.627, .560, .085, .050], hardwareUnits: 1,
+    name: 'Bottle pullout bay', kind: 'base', box: [.627, .560, .085, .050], pullout: true, hardwareUnits: 1,
     note: 'The sketch marks BT-1 and a dimension near 180 mm. Check the actual opening against the cut sizes and fitting.',
   },
   {

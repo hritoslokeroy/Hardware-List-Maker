@@ -23,6 +23,8 @@ export const cabinetNumberFields = [
 ];
 
 const basketStyles = ['4″ plain', '6″ plain', '8″ Thali'];
+export const basketKitPattern = /\b(?:3\s*D\s+baskets?|basket\s+(?:kit|set))\b/i;
+export const bottlePulloutPattern = /\bbottle\s+pull[ -]?out\b|\bB\.?\s*T\.?\s*[-:=]\s*1\b|\bB\.T\.(?=\s|$)/i;
 const channelSources = ['slides', 'tandem', 'metabox'];
 const shelfBottomItem = 'Shelf bottom 5/8″ screw';
 const kitchenConsumables = ['Ararite', 'Hetex'];
@@ -67,7 +69,8 @@ export const sources = {
 export function newModule(id = '') {
   return {
     id, name: '', kind: 'unknown', width: '', depth: '', height: '', doors: '', drawers: '', shelves: '',
-    handles: '', slide: '', drawerSystem: 'slides', hinge: '', microwave: false, pulloutSize: '', pulloutSlide: '', basket: false, basketSize: '', confirmed: false, note: '',
+    handles: '', slide: '', drawerSystem: 'slides', hinge: '', microwave: false,
+    pullout: false, pulloutSize: '', pulloutSlide: '', basket: false, basketSize: '', confirmed: false, note: '',
     frameVerticals: '', hardwareUnits: '', frameFixing: '', leftJoin: '', rightJoin: '', topPutty: '', bottomPutty: '', basketFronts: '',
     fullVerticals: '', shortScrewBrackets: '',
   };
@@ -87,6 +90,7 @@ function fittingCounts(module, workshop) {
   const drawers = module.drawers || 0;
   // The drawer count can already include the selected basket kit.
   const channelDrawers = Math.max(drawers, basketChannels);
+  // Keep the pullout fixing allowance based on the specified fitting.
   const pullout = Boolean(basketDimensions(module.pulloutSize) || module.pulloutSlide);
   return {
     standard: hinge === 'standard' ? otherDoors : 0,
@@ -163,10 +167,10 @@ export function missingDetails(module, semiModular = false) {
   if (!workshop && module.doors > 0 && !module.hinge) missing.push('hinge type');
   if (!module.slide && (fittings.slides || fittings.metabox || fittings.tandem || module.drawers > 0)) missing.push('channel length');
   if (module.basket && !basketDimensions(module.basketSize)) missing.push('basket width × depth');
-  if ((module.pulloutSize || module.pulloutSlide) && !basketDimensions(module.pulloutSize)) {
+  if ((module.pullout || fittings.pullout) && !basketDimensions(module.pulloutSize)) {
     missing.push('pullout width × depth');
   }
-  if (workshop && fittings.pullout && !module.pulloutSlide) missing.push('pullout channel length');
+  if ((module.pullout || fittings.pullout) && !module.pulloutSlide) missing.push('pullout channel length');
   if (workshop && upperKinds.has(module.kind) && (!module.topPutty || !module.bottomPutty) && !module.width) {
     missing.push('cabinet width or both putty lengths');
   }
@@ -185,13 +189,17 @@ export function missingDetails(module, semiModular = false) {
 
 export function assemble(modules, rules, extras, semiModular = false, { includeKitchenConsumables = true } = {}) {
   const items = new Map();
-  const add = (item, unit, quantity, source, confirmed) => {
+  const add = (item, unit, quantity, source, confirmed, size) => {
     if (!quantity) return;
     const name = semiModular ? hardwareNameKey(item) : item.toLowerCase().trim();
-    const key = JSON.stringify([name, unit]);
-    const row = items.get(key) ?? { item, unit, quantity: 0, draftQuantity: 0, sources: new Set() };
+    const needsSize = size === '';
+    const key = JSON.stringify([name, unit, needsSize]);
+    const row = items.get(key) ?? {
+      item, unit, quantity: 0, draftQuantity: 0, sources: new Set(),
+      ...(size ? { size } : {}), ...(needsSize ? { needsSize } : {}),
+    };
     row.quantity += quantity;
-    if (!confirmed) row.draftQuantity += quantity;
+    if (!confirmed || needsSize) row.draftQuantity += quantity;
     row.sources.add(source);
     items.set(key, row);
   };
@@ -201,26 +209,28 @@ export function assemble(modules, rules, extras, semiModular = false, { includeK
     const counts = fittingCounts(module, workshop);
     if (module.basket) {
       const size = basketDimensions(module.basketSize);
-      if (size) {
-        for (const style of basketStyles) {
-          add(size + ' basket, ' + style, 'pc', 1, module.id, module.confirmed);
-        }
-        add('PVC cutlery tray', 'pc', 1, module.id, module.confirmed);
+      for (const style of basketStyles) {
+        add((size ? size + ' basket, ' : 'Basket, ') + style, 'pc', 1, module.id, module.confirmed, size ? size + ' in' : '');
       }
+      add('PVC cutlery tray', 'pc', 1, module.id, module.confirmed);
     }
-    const pullout = basketDimensions(module.pulloutSize);
-    if (pullout) {
-      add(pullout + ' 3-shelf bottle pullout', 'set', 1, module.id, module.confirmed);
-    }
-    if (module.pulloutSlide && (pullout || workshop)) {
-      add(module.pulloutSlide + '″ pullout channel', 'pair', 1, module.id, module.confirmed);
+    if (module.pullout || counts.pullout) {
+      const size = basketDimensions(module.pulloutSize);
+      const length = module.pulloutSlide ? module.pulloutSlide + '″' : '';
+      add(size ? size + ' 3-shelf bottle pullout' : 'Bottle pullout', 'set', 1, module.id, module.confirmed, size ? size + ' in' : '');
+      add(length ? length + ' pullout channel' : 'Pullout channel', 'pair', 1, module.id, module.confirmed, length);
     }
     for (const rule of rules) {
-      if (!module.slide && channelSources.includes(rule.source)) continue;
       let item = rule.item;
       if (workshop && rule.source === 'shelves' && item === 'Shelf support') item = shelfBottomItem;
       if (workshop && rule.source === 'offset' && item === '8 hinge') item = '8° hinge';
-      add(item.replaceAll('{length}', module.slide), rule.unit, counts[rule.source] * rule.rate, module.id, module.confirmed);
+      const channel = channelSources.includes(rule.source);
+      const size = channel ? (module.slide ? module.slide + '″' : '') : undefined;
+      if (channel && !size) {
+        item = item.replace(/\{length\}\s*(?:″|”|"|in(?:ches)?\b)?\s*/gi, '').trim() || sources[rule.source];
+        item = item[0].toUpperCase() + item.slice(1);
+      } else item = item.replaceAll('{length}', module.slide);
+      add(item, rule.unit, counts[rule.source] * rule.rate, module.id, module.confirmed, size);
     }
     if (workshop) {
       for (const [item, quantity] of assemblyParts(module, counts)) {
@@ -250,10 +260,11 @@ function csvField(value) {
 
 export function exportRows(items, project, ready) {
   return [
-    ['Project', 'List status', 'Hardware item', 'Quantity', 'Unit', 'Unconfirmed quantity', 'Source'],
+    ['Project', 'List status', 'Hardware item', 'Quantity', 'Unit', 'Unconfirmed quantity', 'Source', 'Size', 'Review'],
     ...items.map(item => [
       project, ready ? 'Reviewed' : 'Draft', item.item, item.quantity, item.unit,
       item.draftQuantity, item.sources.join(', '),
+      item.size ?? '', item.needsSize ? 'Size to confirm' : item.draftQuantity ? 'Quantity to check' : 'Checked',
     ]),
   ].map(row => row.map(csvField).join(',')).join('\r\n');
 }

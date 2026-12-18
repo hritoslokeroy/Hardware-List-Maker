@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { applyCutList, parseCutList } from '../web/cut-list.js';
+import { readCabinet } from '../web/cabinet-scan.js';
 import { newModule } from '../web/hardware.js';
 import { emptyProject, normalizeProject } from '../web/projects.js';
 
@@ -72,4 +73,22 @@ test('restored backups retain cut list evidence and unplaced status for new layo
 test('image-only and unrecognized sheets return useful import errors', () => {
   assert.throws(() => parseCutList([[]], 'Scan.pdf'), /no selectable text/);
   assert.throws(() => parseCutList([page(['Invoice total', '80'])], 'Other.pdf'), /No cabinet rows/);
+});
+
+test('sketch callouts and named cut list parts identify fittings before a size is entered', () => {
+  const read = text => readCabinet([{ text, confidence: 90, box: [0, 0, 40, 10] }]).details;
+  assert.deepEqual(read('BT-1'), { pullout: true, kind: 'base' });
+  assert.deepEqual(read('TD-3'), { drawers: 3, kind: 'drawer', drawerSystem: 'tandem' });
+  assert.deepEqual(read('3D basket'), { basket: true, kind: 'drawer' });
+  const cutList = parseCutList([page(
+    ['S NO', 'CABINET NAME', 'PART NAME', 'CUT LENGTH', 'CUT WIDTH', 'QTY'],
+    ['11', 'C-11', 'Bottle pullout front', '695', '195', '1'],
+    ['12', 'C-12', 'Metabox drawer bottom panel', '390', '470', '2'],
+  )], 'Workshop cut list.pdf');
+  const [pullout, drawer] = applyCutList([], cutList);
+  assert.equal(pullout.pullout, true);
+  assert.equal(pullout.pulloutSize, '');
+  assert.equal(drawer.drawerSystem, 'metabox');
+  assert.equal(drawer.drawers, 2);
+  assert.equal(drawer.slide, '');
 });

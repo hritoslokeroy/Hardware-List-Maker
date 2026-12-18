@@ -1,4 +1,4 @@
-import { cabinetNumberFields, initialRules, isFittedCabinet, kinds, newModule } from './hardware.js';
+import { bottlePulloutPattern, cabinetNumberFields, initialRules, isFittedCabinet, kinds, newModule } from './hardware.js';
 import { areaOf } from './diagram.js';
 import { normalizeCutListEvidence } from './cut-list.js';
 
@@ -50,6 +50,7 @@ export function normalizeProject(project) {
       hinge: ['standard', 'right', 'wide', 'offset'].includes(original.hinge) ? original.hinge : '',
       drawerSystem: ['tandem', 'metabox'].includes(original.drawerSystem) ? original.drawerSystem : 'slides',
       basket: original.basket === true, microwave: original.microwave === true,
+      pullout: original.pullout === true || (original.pullout === undefined && bottlePulloutPattern.test(text(original.name, 100))),
       basketSize: text(original.basketSize, 24), pulloutSize: text(original.pulloutSize, 24),
       frameFixing: ['hardware', 'door', 'none'].includes(original.frameFixing) ? original.frameFixing : '',
     };

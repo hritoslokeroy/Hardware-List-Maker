@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assemble, hardwareNameKey, initialRules, missingDetails, newModule } from '../web/hardware.js';
+import { assemble, exportRows, hardwareNameKey, initialRules, missingDetails, newModule } from '../web/hardware.js';
 import { emptyProject, normalizeProject } from '../web/projects.js';
 
 function parts(details) {
@@ -26,10 +26,11 @@ test('base brackets count cabinet sides, with three screws per joined side', () 
   const frame = { kind: 'base', frameVerticals: 2, leftJoin: 'frame', rightJoin: 'granite' };
   assert.deepEqual(parts({ ...frame, pulloutSize: '6 × 18' }), {
     '1 × 1 L bracket': 2, '36 mm screw': 8, '30 mm screw': 3, '25 mm screw': 4,
-    '6 × 18 3-shelf bottle pullout': 1, '5/8″ screw': 24,
+    '6 × 18 3-shelf bottle pullout': 1, 'Pullout channel': 1, '5/8″ screw': 24,
   });
   assert.deepEqual(parts({ ...frame, basket: true }), {
     '1 × 1 L bracket': 6, '36 mm screw': 8, '30 mm screw': 3, '25 mm screw': 12, '5/8″ screw': 56,
+    'Basket, 4″ plain': 1, 'Basket, 6″ plain': 1, 'Basket, 8″ Thali': 1, 'PVC cutlery tray': 1,
   });
   const tandem = { ...frame, drawerSystem: 'tandem', drawers: 3 };
   assert.deepEqual(parts({ ...tandem, rightJoin: 'frame' }), {
@@ -55,6 +56,7 @@ test('each lower shelf adds four brackets with a separate 5/8″ allowance', () 
   const cabinet = { kind: 'drawer', basket: true, fullVerticals: 2, frameVerticals: 1, shelves: 1 };
   assert.deepEqual(parts({ ...cabinet, shortScrewBrackets: 2 }), {
     '1 × 1 L bracket': 9, '36 mm screw': 8, '25 mm screw': 18, '5/8″ screw': 52,
+    'Basket, 4″ plain': 1, 'Basket, 6″ plain': 1, 'Basket, 8″ Thali': 1, 'PVC cutlery tray': 1,
   });
   assert.equal(parts({ ...cabinet, shortScrewBrackets: 0 })['5/8″ screw'], 48);
   assert.equal(parts({ ...cabinet, fullVerticals: 0 })['1 × 1 L bracket'], 5);
@@ -79,7 +81,9 @@ test('upper and base quantities combine with cabinet sources and draft quantitie
     item: '30 mm screw', unit: 'pc', quantity: 7, draftQuantity: 3, sources: ['C-1', 'C-2'],
   });
   assert.equal(rows.find(row => row.item === '25 mm screw').quantity, 20);
-  assert.deepEqual(assemble([wall, lower], initialRules, []), []);
+  assert.deepEqual(assemble([wall, lower], initialRules, []).map(row => row.item), [
+    'Basket, 4″ plain', 'Basket, 6″ plain', 'Basket, 8″ Thali', 'PVC cutlery tray',
+  ]);
 });
 
 test('existing backups keep their calculations until fasteners are enabled', () => {
@@ -180,6 +184,43 @@ test('the basket kit has three channel pairs and the cutlery insert adds no fasc
   assert.deepEqual(tandem.get('20″ tandem basket'), [1, 'pair']);
   assert.equal(tandem.has('20″ drawer channel'), false);
   assert.deepEqual(tandem.get('5/8″ screw'), [22, 'pc']);
+});
+
+test('identified fittings keep draft quantities and export blank sizes', () => {
+  const modules = [
+    { ...newModule('C-1'), kind: 'base', pullout: true, confirmed: true },
+    { ...newModule('C-2'), kind: 'drawer', drawers: 3, drawerSystem: 'tandem' },
+    { ...newModule('C-3'), kind: 'drawer', drawers: 2, drawerSystem: 'metabox' },
+    { ...newModule('C-4'), kind: 'drawer', basket: true },
+  ];
+  const rows = assemble(modules, initialRules, [], true);
+  const pending = rows.filter(row => row.needsSize);
+  assert.deepEqual(pending.map(row => [row.item, row.quantity, row.unit]), [
+    ['Bottle pullout', 1, 'set'], ['Pullout channel', 1, 'pair'], ['Tandem basket', 3, 'pair'],
+    ['Metabox channel', 2, 'pair'], ['Basket, 4″ plain', 1, 'pc'], ['Basket, 6″ plain', 1, 'pc'],
+    ['Basket, 8″ Thali', 1, 'pc'], ['Drawer channel', 3, 'pair'],
+  ]);
+  assert.ok(pending.every(row => row.draftQuantity === row.quantity && !row.size));
+  assert.match(exportRows(rows, 'Kitchen', false), /"Bottle pullout","1","set","1","C-1","","Size to confirm"/);
+  assert.ok(missingDetails(modules[0], true).includes('pullout width × depth'));
+  assert.ok(missingDetails(modules[0], true).includes('pullout channel length'));
+});
+
+test('specifying sizes replaces pending rows and keeps sized and pending fittings separate', () => {
+  const first = { ...newModule('C-1'), kind: 'drawer', drawers: 3, drawerSystem: 'tandem' };
+  const second = { ...first, id: 'C-2', drawers: 2, slide: 20 };
+  const rows = assemble([first, second], initialRules, [], true).filter(row => row.item.toLowerCase().includes('tandem basket'));
+  assert.deepEqual(rows.map(row => [row.item, row.quantity, row.size, row.needsSize]), [
+    ['Tandem basket', 3, undefined, true], ['20″ tandem basket', 2, '20″', undefined],
+  ]);
+  first.slide = 20;
+  const sized = assemble([first, second], initialRules, [], true).filter(row => row.item.toLowerCase().includes('tandem basket'));
+  assert.deepEqual(sized.map(row => [row.item, row.quantity, row.size, row.needsSize]), [
+    ['20″ tandem basket', 5, '20″', undefined],
+  ]);
+  const prior = normalizeProject({ name: 'Saved draft', semiModular: true, modules: [{ id: 'C-4', name: 'Bottle pullout bay', kind: 'base' }] });
+  const saved = assemble(prior.modules, prior.rules, prior.extras, prior.semiModular);
+  assert.deepEqual(saved.filter(row => row.needsSize).map(row => row.item), ['Bottle pullout', 'Pullout channel']);
 });
 
 test('kitchen consumables appear once on the whole list and honor existing manual entries', () => {

@@ -18,6 +18,8 @@ Use Windows **Settings → Apps → Installed apps** to uninstall. The installer
 4. Check the **Hardware list** for the whole project or one cabinet. Edit the hardware rules and add fittings or fasteners as needed. Use **Export CSV** for Excel and **Export layout PNG** for the clean drawing. Review all cabinets and job-specific fittings before marking the list checked.
 5. Use **Save project backup** to save your own layout. Use **Open project backup** to open it again. The installed desktop app has its own local project storage.
 
+Draft lists include identified fittings with a **Size to confirm** status when a size is missing. The CSV leaves the size cell blank for those rows. In the cabinet editor, the **Bottle pullout** checkbox adds a draft pullout and its channel when their dimensions are still pending.
+
 The example comparison uses quantities read from the supplied order sheets. Blank units, crossed-out rows, uncertain writing, and possible mismatched cabinet callouts are flagged for review. Example layouts omit client contact details. The diagram is an editable trace. Check the original measurements and usable clearances before ordering.
 
 ### Add a cut list PDF
