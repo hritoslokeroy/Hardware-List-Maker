@@ -14,6 +14,10 @@ export function areaOf(cabinet) {
   return { x: Math.max(0, x), y: Math.max(0, y), w: .11, h: .10 };
 }
 
+function showAnnotation(project, note) {
+  return !project.cutList || note.reviewed || note.source !== note.text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 export function drawPlan(canvas, project, { photo, selected, selectionBox, showSketch = false, exportImage = false } = {}) {
   const width = exportImage ? 1800 : 1400;
   const aspect = project.aspect || 1.5;
@@ -38,10 +42,12 @@ export function drawPlan(canvas, project, { photo, selected, selectionBox, showS
   ctx.stroke();
 
   for (const cabinet of project.modules) {
+    if (cabinet.unplaced) continue;
     const { x, y, w, h } = areaOf(cabinet);
     drawCabinet(ctx, cabinet, x * width, y * height, w * width, h * height, selected === cabinet.id, showSketch);
   }
   for (const annotation of project.annotations) {
+    if (!showAnnotation(project, annotation)) continue;
     drawAnnotation(ctx, annotation, annotation.x * width, annotation.y * height,
       selected === annotation.id, Math.min(width * .42, width - annotation.x * width - 14));
   }
@@ -168,6 +174,7 @@ export function pointInArea(point, area, slack = 0) {
 
 export function hitObject(project, point) {
   const annotation = project.annotations.findLast(item => {
+    if (!showAnnotation(project, item)) return false;
     const w = Math.min(.34, .008 * item.text.length + .017);
     if (item.kind === 'dimension' && item.vertical) {
       return Math.abs(point.x - item.x) < .017 && point.y <= item.y + .012 && point.y > item.y - w;
@@ -175,7 +182,7 @@ export function hitObject(project, point) {
     return Math.abs(point.y - item.y) < .018 && point.x >= item.x - .009 && point.x < item.x + w;
   });
   if (annotation) return { kind: 'annotation', object: annotation };
-  const cabinet = project.modules.findLast(item => pointInArea(point, areaOf(item), .003));
+  const cabinet = project.modules.findLast(item => !item.unplaced && pointInArea(point, areaOf(item), .003));
   if (cabinet) return { kind: 'cabinet', object: cabinet };
   return null;
 }

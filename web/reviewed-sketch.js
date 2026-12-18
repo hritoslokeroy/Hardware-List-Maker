@@ -3,7 +3,7 @@ import { uid } from './projects.js';
 
 // Image signature for the supplied L-shaped example. The app stores neither
 // the original photo nor its client details with the example.
-const signature = [
+const lShapeSignature = [
   '550500000000048045005450150000140100fafbbeaafa1600f45100ac72145240',
   '5d53049540515af057502513e85578a4d5ea45100555f80c14840581fafe791c51',
   '0455103bc4a33c40c0aefe171661acac3d4511445621050435057becfce72fac',
@@ -82,8 +82,8 @@ const markings = [
   ['C-2 lower shelf', .341, .636, 'note', false, 'C-2'], ['C-3 lower shelf', .340, .548, 'note', false, 'C-3'],
 ];
 
-function matches(photo) {
-  if (Math.abs(photo.naturalWidth / photo.naturalHeight - 4 / 3) > .004) return false;
+function matches(photo, aspect, signature) {
+  if (Math.abs(photo.naturalWidth / photo.naturalHeight - aspect) > .004) return false;
   const canvas = document.createElement('canvas');
   canvas.width = 33;
   canvas.height = 25;
@@ -109,7 +109,7 @@ function matches(photo) {
 }
 
 export function reviewedSketch(photo) {
-  if (!matches(photo)) return null;
+  if (!matches(photo, 4 / 3, lShapeSignature)) return null;
   return {
     modules: cabinets.map(({ box: [x, y, w, h], ...cabinet }, index) => ({
       ...newModule('C-' + (index + 1)), ...cabinet, area: { x, y, w, h },
@@ -118,4 +118,69 @@ export function reviewedSketch(photo) {
       id: uid(), text, x, y, kind, vertical, cabinetId, reviewed: false,
     })),
   };
+}
+
+// These two signatures cover the upright and sideways versions of the sample
+// sketch. The cut-list parser supplies the actual part counts and overall sizes.
+const tandemSketchSignatures = [
+  [
+    'a1aaaaaabaaaffba310000a8aaaeeebf34405b85790e45ad2ee8f0bcc30f04a50',
+    'cd50435592014850cb58e8f630032d58f177111eb38ae970f301445614dbe17c',
+    '084f2fbef631cd6813cf4e6c7602b1e91acbed484e241543115345c3ceeab5e',
+    '11a71e7c440c8d5a32af3e2ec5be9b7a22efea017de1bb7e6ec3c04105edfb',
+    'fac4b9ee4144bfabeec405a1ebfa1fa1eab0e9f250d14bf9e8be47f44cf1c3a',
+    'beb3e05b5eefe42f9e83c5415effee001ae2c5f17f57ee843be0cfa3ffeebeaeb10',
+  ],
+  [
+    '50007401f08fee15a8bb0ee87f5580fe5705f85f013b5515c0f3dba8fb05ef17',
+    'ce1f91c149e30e04fa9f3b1bc1d0a41efa3b112b319c7e39e87bc181bef744',
+    '256680027a013cae27ee7bd0a1157f0e2efee014041bc5e80caa7afa8ebbff0',
+    '7042e5450fa17c6380f8efaf0fbf81e4104b8aafeb05f98ee2f5a80ea4fc171',
+    '04070051a1ee7b05c528a0fb0f44204c5101eaeb2fe084e114ea1401010416a',
+    'fecec6c208b6ecc0714c565cc414c4484ef6bc7000080befbffea0e00aafaff0f0e00',
+  ],
+].map(hex => hex.join('').match(/../g).map(byte => parseInt(byte, 16)));
+
+const tandemSketch = [
+  {
+    name: 'Sink cabinet', kind: 'sink', box: [.629, .612, .101, .197], width: 690, depth: 750,
+    note: 'The sketch marks the sink return at 690 × 750 mm.',
+  },
+  {
+    name: 'Corner return', kind: 'corner', box: [.623, .396, .081, .163], width: 135, linkedTo: 'C-4', frameVerticals: 1,
+    note: 'This return’s front is counted with the linked C-4 corner doors. The sketch marks 135 mm.',
+  },
+  {
+    name: 'Bottle pullout bay', kind: 'base', box: [.627, .560, .085, .050], hardwareUnits: 1,
+    note: 'The sketch marks BT-1 and a dimension near 180 mm. Check the actual opening against the cut sizes and fitting.',
+  },
+  {
+    name: 'Corner cabinet', kind: 'corner', box: [.546, .396, .077, .116], width: 320, linkedFrom: 'C-2', frameVerticals: 1,
+    note: 'The sketch shows a linked corner at 320 mm. The hinge calculation includes the front on C-2.',
+  },
+  {
+    name: 'Tandem drawers', kind: 'drawer', box: [.336, .397, .210, .113], width: 450, depth: 580, drawerSystem: 'tandem',
+    note: 'TD-3 and Dip-580 appear on the sketch. The cut list provides the drawer count. Check the tandem length.',
+  },
+  {
+    name: 'Right wall cabinet', kind: 'wall', box: [.506, .156, .133, .222], width: 700, depth: 320,
+    note: 'The upper drawing marks 700 and Dip 320. Check the deeper bottom panel before ordering fittings.',
+  },
+  {
+    name: 'Wall cover', kind: 'wall', box: [.355, .160, .151, .103], width: 800,
+    note: 'The sketch marks Cover and Pipe cover. Check the mounting and which panels open.',
+  },
+  { name: 'Left wall cabinet', kind: 'wall', box: [.238, .110, .116, .166], depth: 320 },
+  { name: 'Lower elevation', kind: 'wall', box: [.362, .731, .188, .193], depth: 320 },
+  { name: 'Right elevation', kind: 'wall', box: [.772, .571, .126, .215], depth: 320 },
+];
+
+export function cutListSketchHints(photo) {
+  const upright = matches(photo, 16 / 9, tandemSketchSignatures[0]);
+  const sideways = !upright && matches(photo, 9 / 16, tandemSketchSignatures[1]);
+  if (!upright && !sideways) return new Map();
+  return new Map(tandemSketch.map(({ box: [x, y, w, h], ...hint }, index) => [
+    'C-' + (index + 1),
+    { ...hint, area: sideways ? { x: 1 - y - h, y: x, w: h, h: w } : { x, y, w, h } },
+  ]));
 }

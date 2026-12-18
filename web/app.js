@@ -2,7 +2,10 @@ import { assemble, baseKinds, basketDimensions, cabinetNumberFields, cornerKinds
 import { createExample, examples } from './examples.js';
 import { drawPlan, areaOf, hitObject } from './diagram.js';
 import { convertPhoto, nextCabinetId, wholePlan } from './conversion.js';
+import { applyCutList } from './cut-list.js';
+import { readCutListPDF } from './cut-list-pdf.js';
 import { emptyProject, normalizeProject, openProjectDatabase, readProjects, saveProject, uid } from './projects.js';
+import { cutListSketchHints } from './reviewed-sketch.js';
 
 const $ = id => document.getElementById(id);
 const plan = $('plan');
@@ -108,6 +111,7 @@ function render() {
   $('project-type').textContent = sample ? 'Example project' : 'Kitchen project';
   $('project-title').textContent = project.name;
   $('project-meta').textContent = project.modules.length + ' cabinets · ' + project.annotations.length + ' measurements and notes' +
+    (project.cutList ? ' · Cut list ' + project.cutList.name : '') +
     (sample ? ' · ' + sample.subtitle : '');
   const links = [...projects.values()].map(item => {
     const link = button(item.name, 'project-link' + (item.key === project.key ? ' active' : ''), () => switchProject(item));
@@ -141,7 +145,9 @@ function draw() {
 
 function renderObjects() {
   const reviewed = project.modules.filter(cabinet => cabinet.confirmed).length;
-  $('layout-progress').textContent = reviewed + ' of ' + project.modules.length + ' cabinets checked';
+  const unplaced = project.modules.filter(cabinet => cabinet.unplaced).length;
+  $('layout-progress').textContent = reviewed + ' of ' + project.modules.length + ' cabinets checked' +
+    (unplaced ? ' · ' + unplaced + ' to place' : '');
   setTab('cabinet-objects', objectView === 'cabinet');
   setTab('annotation-objects', objectView === 'annotation');
   const objects = objectView === 'cabinet' ? project.modules : project.annotations;
@@ -149,7 +155,8 @@ function renderObjects() {
     const cabinet = objectView === 'cabinet';
     const label = cabinet ? object.name || kinds[object.kind] : object.text;
     const description = cabinet ? [object.width && 'W ' + object.width, object.depth && 'D ' + object.depth,
-      object.height && 'H ' + object.height].filter(Boolean).join(' · ') || 'Dimensions to check'
+      object.height && 'H ' + object.height].filter(Boolean).join(' · ') ||
+      (object.cutList?.parts.length ? object.cutList.parts.length + ' cut list rows · Check overall size' : 'Dimensions to check')
       : object.kind === 'dimension' ? 'Dimension' : 'Note';
     const review = cabinet ? object.confirmed : object.reviewed;
     const row = button(undefined, 'object' + (object.id === selected ? ' selected' : ''), () => {
@@ -163,7 +170,8 @@ function renderObjects() {
     const copy = node('span');
     copy.append(node('strong', label), node('small', description));
     row.append(node('span', cabinet ? object.id : object.kind === 'dimension' ? '↔' : '¶', 'object-code'),
-      copy, node('span', review ? 'Checked' : 'Review', 'badge ' + (review ? 'reviewed' : 'draft')));
+      copy, node('span', cabinet && object.unplaced ? 'To place' : review ? 'Checked' : 'Review',
+        'badge ' + (review && !object.unplaced ? 'reviewed' : 'draft')));
     return row;
   });
   if (!rows.length) rows.push(node('p', objectView === 'cabinet'
@@ -270,6 +278,7 @@ function editCabinet(cabinet) {
   }
   $('cabinet-title').textContent = (cabinetEdit.id ? 'Edit ' : 'Add ') + cabinet.id;
   $('remove-cabinet').hidden = !cabinetEdit.id;
+  $('place-cabinet').hidden = !cabinetEdit.id || !cabinet.unplaced || !project.image;
   $('cabinet-error').hidden = true;
   $('cabinet-evidence').hidden = !cabinet.ocr;
   $('ocr-readings').textContent = cabinet.ocr?.readings.join(' · ') || 'Check the parts and dimensions on the sketch.';
@@ -278,6 +287,20 @@ function editCabinet(cabinet) {
   $('ocr-text').replaceChildren(...(cabinet.ocr?.evidence ?? []).map(line => node('li', line)));
   $('ocr-details').hidden = !cabinet.ocr?.evidence.length;
   $('ocr-details').open = false;
+  const evidence = cabinet.cutList;
+  $('cut-list-evidence').hidden = !evidence;
+  if (evidence) {
+    const dimensions = [['width', 'W'], ['depth', 'D'], ['height', 'H']].flatMap(([field, label]) =>
+      evidence.dimensions[field] ? [label + ' ' + evidence.dimensions[field] + ' mm'] : []);
+    $('cut-list-dimensions').textContent = dimensions.length ? 'Overall size · ' + dimensions.join(' · ')
+      : 'The PDF provides cut sizes for the parts.';
+    $('cut-list-warnings').hidden = !evidence.warnings.length;
+    $('cut-list-warnings').replaceChildren(...evidence.warnings.map(warning => node('li', warning)));
+    $('cut-list-parts-label').textContent = evidence.parts.length + ' part rows from the PDF';
+    $('cut-list-parts').hidden = !evidence.parts.length;
+    $('cut-list-parts').open = false;
+    $('cut-list-rows').replaceChildren(...evidence.parts.map(row => tableRow(row.name, [row.length, row.width, row.quantity])));
+  }
   previewCabinetParts();
   $('cabinet-dialog').showModal();
 }
@@ -323,6 +346,8 @@ cabinetForm.addEventListener('submit', event => {
   event.preventDefault();
   const cabinet = cabinetFromForm(new FormData(cabinetForm));
   cabinet.confirmed = event.submitter?.value === 'confirmed';
+  cabinet.sketchOutline = false;
+  cabinet.sketchGenerated = false;
   const duplicate = project.modules.some(entry => entry.id === cabinet.id && entry.id !== cabinetEdit.id);
   let message = !cabinet.id || duplicate ? 'Enter a unique cabinet ID.' : '';
   const invalidSize = ['basketSize', 'pulloutSize'].some(field => cabinet[field] && !basketDimensions(cabinet[field]));
@@ -345,6 +370,10 @@ cabinetForm.addEventListener('submit', event => {
   }
   selected = cabinet.id;
   $('cabinet-dialog').close();
+  if (event.submitter?.value === 'place') {
+    $('underlay').checked = true;
+    setMode('place');
+  }
   persist(true);
   render();
 });
@@ -493,7 +522,8 @@ function setMode(next) {
   for (const [id, current] of [['draw-cabinet', 'cabinet'], ['place-note', 'annotation'], ['rescan', 'rescan']]) {
     $(id).setAttribute('aria-pressed', String(mode === current));
   }
-  $('plan-help').textContent = modeText[mode] || 'Drag to move. Double-click to edit. Use the corner grip to resize a cabinet.';
+  $('plan-help').textContent = mode === 'place' ? 'Drag a box around ' + selected + ' on the sketch.'
+    : modeText[mode] || 'Drag to move. Double-click to edit. Use the corner grip to resize a cabinet.';
 }
 
 function pointer(event) {
@@ -516,10 +546,10 @@ plan.addEventListener('pointerdown', event => {
     editAnnotation({ id: uid(), text: '', kind: 'note', reviewed: false, ...point });
     return;
   }
-  if (mode === 'cabinet' || mode === 'rescan') {
+  if (mode === 'cabinet' || mode === 'rescan' || mode === 'place') {
     drag = { start: point };
   } else {
-    const sizeTarget = project.modules.find(cabinet => cabinet.id === selected);
+    const sizeTarget = project.modules.find(cabinet => cabinet.id === selected && !cabinet.unplaced);
     const size = sizeTarget && areaOf(sizeTarget);
     if (size && Math.abs(size.x + size.w - point.x) < .018 && Math.abs(size.y + size.h - point.y) < .018) {
       drag = { start: point, resize: true, object: sizeTarget, area: { ...size } };
@@ -544,11 +574,12 @@ plan.addEventListener('pointermove', event => {
   const point = pointer(event);
   const dx = point.x - drag.start.x;
   const dy = point.y - drag.start.y;
-  if (mode === 'cabinet' || mode === 'rescan') {
+  if (mode === 'cabinet' || mode === 'rescan' || mode === 'place') {
     drag.box = dragArea(drag.start, point);
   } else if (drag.object && (drag.moved || Math.abs(dx) + Math.abs(dy) > .006)) {
     drag.moved = true;
     if (drag.area) {
+      drag.object.sketchGenerated = false;
       const { x, y, w, h } = drag.area;
       drag.object.area = drag.resize
         ? { x, y, w: Math.max(.026, Math.min(1 - x, w + dx)), h: Math.max(.026, Math.min(1 - y, h + dy)) }
@@ -567,12 +598,20 @@ plan.addEventListener('pointerup', event => {
   const moved = drag.moved;
   const action = mode;
   drag = undefined;
-  if (action === 'cabinet' || action === 'rescan') {
+  if (action === 'cabinet' || action === 'rescan' || action === 'place') {
     const area = dragArea(start, pointer(event));
     if (area.w > .025 && area.h > .025) {
       setMode('');
       if (action === 'cabinet') {
         editCabinet({ ...newModule(nextCabinetId(project.modules)), area });
+      } else if (action === 'place') {
+        const cabinet = project.modules.find(item => item.id === selected);
+        if (cabinet?.unplaced) {
+          cabinet.area = area;
+          cabinet.unplaced = false;
+          persist();
+          render();
+        }
       } else {
         const chosen = project.modules.find(cabinet => cabinet.id === selected);
         const insideChosen = chosen && hitObject(project, { x: area.x + area.w / 2, y: area.y + area.h / 2 })?.object === chosen;
@@ -600,7 +639,7 @@ plan.addEventListener('dblclick', event => {
 });
 
 function updateScanButtons(busy) {
-  for (const id of ['convert', 'draw-cabinet', 'place-note', 'rescan', 'rotate']) $(id).disabled = busy;
+  for (const id of ['convert', 'draw-cabinet', 'place-note', 'rescan', 'rotate', 'import-cut-list']) $(id).disabled = busy;
 }
 
 async function scanSketch(area = wholePlan, cabinetId = '') {
@@ -658,7 +697,7 @@ async function importSketch(file) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     const filename = file.name.replace(/\.[^.]+$/, '').slice(0, 120);
-    const newProject = emptyProject(filename || 'Kitchen sketch', project.rules);
+    const newProject = !project.image && project.cutList ? project : emptyProject(filename || 'Kitchen sketch', project.rules);
     newProject.language = project.language || 'eng';
     newProject.image = canvas.toDataURL('image/jpeg', .91);
     newProject.aspect = canvas.width / canvas.height;
@@ -669,6 +708,46 @@ async function importSketch(file) {
     notice('Could not open the sketch. Choose a JPG, PNG, WebP or BMP image.');
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+async function importCutList(file) {
+  if (!file || scan) return;
+  const active = project;
+  const job = new AbortController();
+  scan = job;
+  updateScanButtons(true);
+  chooseView('layout');
+  $('scan-status').hidden = false;
+  const status = text => { if (!job.signal.aborted) $('scan-status').textContent = text; };
+  status('Opening the cut list…');
+  try {
+    const cutList = await readCutListPDF(file, job.signal, status);
+    if (photo) await photo.decode();
+    job.signal.throwIfAborted();
+    const hints = photo ? cutListSketchHints(photo) : new Map();
+    const linkedIds = new Set([...active.extras, ...active.annotations].map(entry => entry.cabinetId).filter(Boolean));
+    active.modules = applyCutList(active.modules, cutList, hints, linkedIds);
+    active.cutList = { name: cutList.name, panelCount: cutList.panels.length };
+    const unplaced = active.modules.filter(cabinet => cabinet.cutList && cabinet.unplaced).length;
+    $('underlay').checked = Boolean(unplaced && active.image);
+    const rows = cutList.cabinets.reduce((count, cabinet) => count + cabinet.parts.length, 0);
+    const placement = unplaced ? unplaced + ' need placement. Open a cabinet and select Place on sketch.'
+      : hints.size ? 'Matched to the reviewed sketch. Open Hardware list to check the draft.' : 'Open Hardware list to check the draft.';
+    persist(true);
+    render();
+    status([
+      cutList.cabinets.length + ' cabinets and ' + rows + ' cabinet part rows read.',
+      cutList.panels.length ? cutList.panels.length + ' separate panel row' + (cutList.panels.length === 1 ? '.' : 's.') : '',
+      placement, ...cutList.warnings,
+    ].filter(Boolean).join(' '));
+  } catch (error) {
+    status(error.message || 'Could not read the cut list PDF.');
+  } finally {
+    if (scan === job) {
+      scan = undefined;
+      updateScanButtons(false);
+    }
   }
 }
 
@@ -685,6 +764,7 @@ async function rotatePhoto() {
     ctx.rotate(Math.PI / 2);
     ctx.drawImage(photo, 0, 0);
     for (const cabinet of project.modules) {
+      if (cabinet.unplaced) continue;
       const { x, y, w, h } = areaOf(cabinet);
       cabinet.area = { x: 1 - y - h, y: x, w: h, h: w };
     }
@@ -731,6 +811,11 @@ $('review-hardware').addEventListener('click', () => chooseView('hardware'));
 $('import-sketch').addEventListener('click', () => $('sketch-file').click());
 $('sketch-file').addEventListener('change', event => {
   importSketch(event.target.files[0]);
+  event.target.value = '';
+});
+$('import-cut-list').addEventListener('click', () => $('cut-list-file').click());
+$('cut-list-file').addEventListener('change', event => {
+  importCutList(event.target.files[0]);
   event.target.value = '';
 });
 $('new-project').addEventListener('click', () => {

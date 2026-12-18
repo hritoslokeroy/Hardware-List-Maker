@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { applyCutList, parseCutList } from '../web/cut-list.js';
+import { newModule } from '../web/hardware.js';
+import { emptyProject, normalizeProject } from '../web/projects.js';
+
+function page(...rows) {
+  return rows.flatMap((columns, row) => columns.map((text, column) => ({ text, x: 50 * column, y: 700 - 20 * row }))).reverse();
+}
+
+const list = () => parseCutList([
+  page(
+    ['C8', '750 × 300 × 600'],
+    ['S NO', 'CABINET_NAME', 'PART_NAME', 'CUT_LENGTH', 'CUT_WIDTH', 'QTY'],
+    ['10', 'c8', 'Left Door', '595.0', '370.0', '1'],
+    ['11', 'c8', 'Right Door', '595.0', '370.0', '1'],
+    ['12', 'c5', 'Drawer Bottom Panel', '390', '570', '2'],
+  ),
+  page(
+    ['13', 'C-5', 'Drawer Bottom Panel', '390', '570', '1'],
+    ['14', 'C-5', 'Drawer Back Support', '250', '390', '3'],
+    ['15', 'c8', 'Fixed Shelf', '713', '248.1', '1'],
+    ['15', 'p2', '1755', '205', '1'],
+  ),
+], 'Workshop cut list.pdf');
+
+test('cut list reads continuation pages, repeated parts and separate panel IDs', () => {
+  const parsed = list();
+  assert.deepEqual(parsed.cabinets.map(entry => entry.id), ['C-5', 'C-8']);
+  const wall = parsed.cabinets[1];
+  assert.deepEqual(wall.dimensions, { width: 750, depth: 300, height: 600 });
+  assert.equal(wall.parts[2].width, 248.1);
+  assert.equal(parsed.panels[0].id, 'P-2');
+  assert.equal(parsed.panels[0].length, 1755);
+  const draft = applyCutList([], parsed);
+  assert.equal(draft[0].drawers, 3);
+  assert.equal(draft[0].width, '');
+  assert.equal(draft[1].doors, 2);
+  assert.ok(draft.every(cabinet => cabinet.unplaced && !cabinet.confirmed));
+});
+
+test('cut list matches real IDs and replaces guessed outlines without moving manual cabinet edits', () => {
+  const manualArea = { x: .12, y: .1, w: .2, h: .2 };
+  const pdfArea = { x: .4, y: .3, w: .25, h: .35 };
+  const current = [
+    { ...newModule('C-5'), area: manualArea, sketchOutline: true, sketchGenerated: true },
+    { ...newModule('C-19'), area: manualArea, sketchOutline: true, sketchGenerated: true },
+    { ...newModule('C8'), area: manualArea, width: 751, kind: 'wall' },
+  ];
+  const hints = new Map([['C-5', { kind: 'drawer', area: pdfArea, drawerSystem: 'tandem' }]]);
+  const applied = applyCutList(current, list(), hints);
+  assert.deepEqual(applied.map(cabinet => cabinet.id), ['C-5', 'C8']);
+  assert.equal(applied[0].drawerSystem, 'tandem');
+  assert.deepEqual(applied[0].area, pdfArea);
+  assert.equal(applied[1].width, 751);
+  assert.equal(applied[1].depth, 300);
+  assert.deepEqual(applied[1].area, manualArea);
+  assert.ok(applied[1].cutList.warnings.some(warning => warning.includes('750 for width')));
+});
+
+test('restored backups retain cut list evidence and unplaced status for new layouts', () => {
+  const project = emptyProject('PDF test');
+  const cutList = list();
+  project.modules = applyCutList([], cutList);
+  project.cutList = { name: cutList.name, panelCount: cutList.panels.length };
+  const restored = normalizeProject(JSON.parse(JSON.stringify(project)));
+  assert.deepEqual(restored.cutList, project.cutList);
+  assert.deepEqual(restored.modules.map(cabinet => cabinet.cutList), project.modules.map(cabinet => cabinet.cutList));
+  assert.ok(restored.modules.every(cabinet => cabinet.unplaced && !cabinet.area));
+});
+
+test('image-only and unrecognized sheets return useful import errors', () => {
+  assert.throws(() => parseCutList([[]], 'Scan.pdf'), /no selectable text/);
+  assert.throws(() => parseCutList([page(['Invoice total', '80'])], 'Other.pdf'), /No cabinet rows/);
+});

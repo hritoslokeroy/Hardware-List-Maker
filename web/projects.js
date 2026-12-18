@@ -1,5 +1,6 @@
 import { cabinetNumberFields, initialRules, isFittedCabinet, kinds, newModule } from './hardware.js';
 import { areaOf } from './diagram.js';
+import { normalizeCutListEvidence } from './cut-list.js';
 
 export const uid = () => crypto.randomUUID();
 const workshopRulesRevision = 4;
@@ -26,6 +27,12 @@ export function normalizeProject(project) {
   safe.image = /^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(project.image ?? '') ? project.image : '';
   safe.aspect = Number.isFinite(project.aspect) && project.aspect > 0 ? project.aspect : 1.5;
   safe.semiModular = project.semiModular === true;
+  if (text(project.cutList?.name, 160)) {
+    safe.cutList = {
+      name: text(project.cutList.name, 160),
+      panelCount: Number.isSafeInteger(project.cutList.panelCount) ? Math.max(0, project.cutList.panelCount) : 0,
+    };
+  }
   const rulesChanged = safe.semiModular && project.workshopRulesRevision !== workshopRulesRevision;
   const ids = new Set();
   for (const original of project.modules.slice(0, 300)) {
@@ -46,6 +53,11 @@ export function normalizeProject(project) {
       basketSize: text(original.basketSize, 24), pulloutSize: text(original.pulloutSize, 24),
       frameFixing: ['hardware', 'door', 'none'].includes(original.frameFixing) ? original.frameFixing : '',
     };
+    if (typeof original.sketchGenerated === 'boolean') cabinet.sketchGenerated = original.sketchGenerated;
+    if (typeof original.sketchOutline === 'boolean') cabinet.sketchOutline = original.sketchOutline;
+    if (original.unplaced === true) cabinet.unplaced = true;
+    const cutList = normalizeCutListEvidence(original.cutList);
+    if (cutList) cabinet.cutList = cutList;
     for (const key of ['leftJoin', 'rightJoin']) {
       cabinet[key] = ['frame', 'granite', 'none'].includes(original[key]) ? original[key] : '';
     }
@@ -56,7 +68,7 @@ export function normalizeProject(project) {
     const bounds = areaOf(original);
     const w = Math.max(.02, position(bounds.w));
     const h = Math.max(.02, position(bounds.h));
-    cabinet.area = { x: Math.min(1 - w, position(bounds.x)), y: Math.min(1 - h, position(bounds.y)), w, h };
+    if (!cabinet.unplaced) cabinet.area = { x: Math.min(1 - w, position(bounds.x)), y: Math.min(1 - h, position(bounds.y)), w, h };
     if (original.ocr) {
       cabinet.ocr = {};
       for (const key of ['readings', 'warnings', 'evidence']) {

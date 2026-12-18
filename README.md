@@ -20,6 +20,14 @@ Use Windows **Settings → Apps → Installed apps** to uninstall. The installer
 
 The example comparison uses quantities read from the supplied order sheets. Blank units, crossed-out rows, uncertain writing, and possible mismatched cabinet callouts are flagged for review. Example layouts omit client contact details. The diagram is an editable trace. Check the original measurements and usable clearances before ordering.
 
+### Add a cut list PDF
+
+Import the sketch, then select **Add cut list PDF** in the project header. Use an Excel or cutting-software export with selectable text and columns for **Cabinet name**, **Part name**, **Cut length**, **Cut width** and **Qty**. The app reads the PDF locally. It groups the parts by cabinet ID across pages and reads explicit overall dimensions written as width × depth × height in millimetres.
+
+Open a cabinet to see its cut sizes and fitting suggestions. Readable sketch IDs and reviewed sketch placements connect the cabinet to the drawing. For any cabinet marked **To place**, open it, select **Place on sketch** and drag its outline over the photo. Unreviewed OCR notes stay in **Measurements & notes**.
+
+Cut sizes describe individual parts. Verify exterior sizes, cabinet and mounting types, and the fitting specifications needed for purchasing. **Hardware list** uses the editable cabinet fields to calculate draft quantities.
+
 ## Semi-modular hardware rules
 
 New projects use these rules by default. In **Hardware list**, turn on **Semi-modular rules** for an older project to use the new calculations. Review any manual additions for parts that the app now calculates.
@@ -33,7 +41,7 @@ New projects use these rules by default. In **Hardware list**, turn on **Semi-mo
 
 ## Develop and build
 
-The desktop host is Go with an embedded web editor. The OCR assets, languages and notices are in [web/vendor/ocr](web/vendor/ocr/README.md).
+The desktop host is Go with an embedded web editor. The OCR and PDF reader assets and licenses are bundled locally. [OCR](web/vendor/ocr/README.md) · [PDF.js](web/vendor/pdf/README.md)
 
 - Use Go 1.23 or later. Run `go run . --serve` in this directory and open the printed local address to test the editor in a browser.
 - On Linux with Go and `wixl` installed, run `./packaging/build-windows.sh` to produce `build/Kitchen-Hardware-Maker-x64.msi`. Set `GO` or `WIXL` to an executable path if needed. The build uses pinned Go modules and includes the scanner assets.

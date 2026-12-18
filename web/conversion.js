@@ -1,9 +1,10 @@
 import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, overlapsBox, readCabinet } from './cabinet-scan.js';
 import { areaOf } from './diagram.js';
+import { applyCutList, cutListId } from './cut-list.js';
 import { newModule } from './hardware.js';
 import { withScanner } from './ocr.js';
 import { uid } from './projects.js';
-import { reviewedSketch } from './reviewed-sketch.js';
+import { cutListSketchHints, reviewedSketch } from './reviewed-sketch.js';
 
 export const wholePlan = { x: 0, y: 0, w: 1, h: 1 };
 
@@ -56,18 +57,23 @@ function evidenceAnnotations(lines, area, canvas, existing) {
 async function convertArea(read, canvas, lines, project, area, targetId) {
   const modules = structuredClone(project.modules);
   const annotations = evidenceAnnotations(lines, area, canvas, project.annotations);
-  let result = readCabinet(lines, targetId || undefined);
+  const expectedId = cutListId(targetId) || targetId || undefined;
+  let result = readCabinet(lines, expectedId);
   if (!result.warnings.length && Object.keys(result.details).length <= 1) {
-    const alternate = readCabinet(await read(canvas, '6', true), targetId || result.id);
+    const alternate = readCabinet(await read(canvas, '6', true), expectedId || result.id);
     if (!alternate.warnings.length && Object.keys(alternate.details).length > Object.keys(result.details).length) {
       result = { ...alternate, id: alternate.id ?? result.id };
     }
   }
   const id = targetId || result.id;
-  const index = modules.findIndex(cabinet => cabinet.id === id);
+  const index = modules.findIndex(cabinet => cabinet.id === id || (project.cutList && cutListId(cabinet.id) === id));
   let added = 0;
-  if (index >= 0) modules[index] = applyCabinetScan(modules[index], result);
-  else if (locateCabinetLabels(lines, { ...area, width: canvas.width, height: canvas.height }).length <= 1) {
+  if (index >= 0) {
+    const cabinet = modules[index];
+    modules[index] = applyCabinetScan(cabinet.unplaced ? { ...cabinet, area, unplaced: false } : cabinet, result);
+  } else if (project.cutList) {
+    return { modules, annotations, added, message: 'Select an existing cut list cabinet or use Place on sketch to match this area.' };
+  } else if (locateCabinetLabels(lines, { ...area, width: canvas.width, height: canvas.height }).length <= 1) {
     const cabinet = newModule(id || nextCabinetId(modules));
     modules.push({ ...applyCabinetScan(cabinet, result), area });
     added++;
@@ -93,9 +99,12 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
     const focus = photoCanvas(photo, { x, y, w, h }, true);
     try {
       const readings = await read(focus);
-      const details = readCabinet(readings, labelled ? cabinet.id : undefined);
+      const details = readCabinet(readings, labelled ? cutListId(cabinet.id) || cabinet.id : undefined);
       const draft = applyCabinetScan(cabinet, details);
-      if (!labelled && details.id && !modules.some(other => other.id === details.id)) draft.id = details.id;
+      if (!labelled && details.id && !modules.some(other => other.id === details.id)) {
+        draft.id = details.id;
+        draft.sketchOutline = false;
+      }
       return draft;
     } catch {
       signal.throwIfAborted();
@@ -111,28 +120,49 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
 
   for (const label of labels) {
     signal.throwIfAborted();
-    if (modules.some(cabinet => cabinet.id === label.id)) continue;
+    const current = modules.find(cabinet => (cabinet.cutList?.id || cutListId(cabinet.id)) === label.id);
+    if (current && !current.unplaced) continue;
+    if (project.cutList && !current) continue;
     const outline = areas.get(label.id);
     const box = outline ?? centerArea(label.x, label.y);
-    if (modules.some(cabinet => overlapsBox(areaOf(cabinet), box))) continue;
-    let draft = cabinetFromLabel(label);
+    if (modules.some(cabinet => !cabinet.unplaced && overlapsBox(areaOf(cabinet), box))) continue;
+    let draft = current ? applyCabinetScan(current, readCabinet([label.line], label.id)) : cabinetFromLabel(label);
     if (outline) draft = await readOutline(draft, outline, true);
     else draft.ocr.warnings.push('The box is placed by the label. Adjust it to the cabinet edges.');
-    modules.push({ ...draft, area: box });
+    if (current) modules[modules.indexOf(current)] = { ...draft, area: box, unplaced: false };
+    else modules.push({ ...draft, area: box, sketchGenerated: true });
   }
-  for (const outline of unlabelled) {
+  for (const outline of project.cutList ? [] : unlabelled) {
     signal.throwIfAborted();
     if (modules.some(cabinet => overlapsBox(areaOf(cabinet), outline))) continue;
     const id = nextCabinetId(modules);
-    const draft = await readOutline(newModule(id), outline, false);
-    modules.push({ ...draft, area: outline, note: 'Outline suggested from the photo. Check this cabinet and its fittings.' });
+    const draft = await readOutline({ ...newModule(id), sketchOutline: true }, outline, false);
+    modules.push({
+      ...draft, area: outline, sketchGenerated: true,
+      note: 'Outline suggested from the photo. Check this cabinet and its fittings.',
+    });
   }
-  return { modules, annotations, added: modules.length - project.modules.length };
+  const added = modules.length - project.modules.length;
+  const placed = project.modules.filter(cabinet => cabinet.unplaced).length - modules.filter(cabinet => cabinet.unplaced).length;
+  return { modules, annotations, added,
+    message: project.cutList ? placed + ' cut list cabinets placed. Use Place on sketch for any remaining cabinets.' : undefined,
+  };
 }
 
 export async function convertPhoto(photo, project, signal, progress, area = wholePlan, targetId = '') {
   const focused = area !== wholePlan;
-  if (!focused) {
+  if (!focused && project.cutList && project.modules.some(cabinet => cabinet.cutList && cabinet.unplaced)) {
+    const hints = cutListSketchHints(photo);
+    if (hints.size) {
+      const cabinets = project.modules.filter(cabinet => cabinet.cutList).map(cabinet => cabinet.cutList);
+      const linked = new Set([...project.extras, ...project.annotations].map(entry => entry.cabinetId).filter(Boolean));
+      return {
+        modules: applyCutList(project.modules, { cabinets }, hints, linked), annotations: project.annotations, added: 0,
+        message: 'Matched cut list cabinets to the reviewed sketch. Open Hardware list to check the draft.',
+      };
+    }
+  }
+  if (!focused && !project.cutList) {
     const reviewed = reviewedSketch(photo);
     if (reviewed && project.modules.length) {
       return {
