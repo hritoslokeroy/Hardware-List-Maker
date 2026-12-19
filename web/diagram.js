@@ -95,15 +95,16 @@ function drawCabinet(ctx, cabinet, x, y, w, h, selected, showSketch) {
   ctx.globalAlpha = .45;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  if (cabinet.drawers > 1 && cabinet.drawers <= 8) {
-    for (let i = 1; i < cabinet.drawers; i++) {
-      const offset = y + i * h / cabinet.drawers;
+  const drawers = cabinet.drawers > 1 && cabinet.drawers <= 8;
+  const fronts = drawers ? cabinet.drawers : cabinet.doors;
+  const rows = cabinet.frontAxis ? cabinet.frontAxis === 'row' : drawers;
+  for (let i = 1; i < fronts && fronts <= (drawers ? 8 : 5); i++) {
+    if (rows) {
+      const offset = y + i * h / fronts;
       ctx.moveTo(x, offset);
       ctx.lineTo(x + w, offset);
-    }
-  } else if (cabinet.doors > 1 && cabinet.doors <= 5) {
-    for (let i = 1; i < cabinet.doors; i++) {
-      const offset = x + i * w / cabinet.doors;
+    } else {
+      const offset = x + i * w / fronts;
       ctx.moveTo(offset, y);
       ctx.lineTo(offset, y + h);
     }

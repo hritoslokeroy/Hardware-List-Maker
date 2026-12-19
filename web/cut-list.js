@@ -172,17 +172,25 @@ function fromParts(entry) {
   const fullSides = sidePanels.some(part => /^left\b/i.test(part.name)) &&
     sidePanels.some(part => /^right\b/i.test(part.name));
   const depth = entry.dimensions.depth || (fullSides && Math.max(...sidePanels.map(part => part.width)));
-  if (drawerBottoms || drawerBacks) {
+  const plainFronts = entry.parts.filter(part => /^plain\s+door$/i.test(part.name));
+  const frontCount = plainFronts.reduce((sum, part) => sum + part.quantity, 0);
+  const sideHeight = Math.max(0, ...sidePanels.map(part => part.length));
+  const stackedFronts = fullSides && depth >= 420 && frontCount === doors && doors >= 3 &&
+    new Set(plainFronts.map(part => part.length)).size >= 3 &&
+    plainFronts.every(part => part.length < sideHeight * .5 && Math.abs(part.width - plainFronts[0].width) <= 4) &&
+    plainFronts.reduce((sum, part) => sum + part.length * part.quantity, 0) <= sideHeight * 1.03;
+  if (drawerBottoms || drawerBacks || stackedFronts) {
     details.kind = 'drawer';
     if (drawerBottoms && drawerBacks && drawerBottoms !== drawerBacks) {
       warnings.push('Drawer bottoms and backs have different quantities. Check the drawer count.');
     } else {
-      details.drawers = drawerBottoms || drawerBacks;
+      details.drawers = drawerBottoms || drawerBacks || frontCount;
       if (doors === details.drawers) {
         details.doors = 0;
         warnings.push('The cut list has one front per drawer. Check that these fronts use runners.');
       }
     }
+    if (stackedFronts) warnings.push('Short fronts of the same width suggest a drawer or basket stack. Check the fitting system.');
     if (doors && details.doors === undefined) warnings.push('Check which front parts are drawer fascias and which are doors.');
   } else {
     if (doors) details.doors = doors;

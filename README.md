@@ -26,7 +26,7 @@ The example comparison uses quantities read from the supplied order sheets. Blan
 
 Use an Excel or cutting-software export with selectable text and columns for **Cabinet name**, **Part name**, **Cut length**, **Cut width** and **Qty**. The app reads the PDF locally. It groups parts by cabinet ID across pages, matches separately printed quantity pages to their part rows and reads explicit overall dimensions written as width × depth × height in millimetres. For an existing project, add whichever file is missing from the project header.
 
-Open a cabinet to see its cut sizes and fitting suggestions. Readable sketch IDs and reviewed sketch placements connect the cabinet to the drawing. For any cabinet marked **To place**, open it, select **Place on sketch** and drag its outline over the photo. Unreviewed OCR notes stay in **Measurements & notes**.
+Open a cabinet to see its cut sizes and the evidence behind its draft match. **Match cabinets** uses readable sketch IDs, outline proportions and door or drawer divisions together with the cut list. For any cabinet marked **To place**, open it, select **Place on sketch** and drag its outline over the photo. Select a type for cabinets marked **Set type**. Unreviewed OCR notes stay in **Measurements & notes**.
 
 Cut sizes describe individual parts. Verify exterior sizes, cabinet and mounting types, and the fitting specifications needed for purchasing. **Hardware list** uses the editable cabinet fields to calculate draft quantities.
 

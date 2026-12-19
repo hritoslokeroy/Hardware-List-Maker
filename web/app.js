@@ -138,6 +138,7 @@ function render() {
   $('language-label').hidden = !project.image;
   $('language').value = project.language || 'eng';
   for (const id of ['convert', 'rescan', 'rotate']) $(id).hidden = !project.image;
+  $('convert').textContent = project.cutList ? 'Match cabinets' : 'Convert sketch';
   $('plan-scale').textContent = project.image ? 'Editable trace of the sketch' : 'Dimensions shown in mm';
   renderObjects();
   draw();
@@ -155,8 +156,10 @@ function draw() {
 function renderObjects() {
   const reviewed = project.modules.filter(cabinet => cabinet.confirmed).length;
   const unplaced = project.modules.filter(cabinet => cabinet.unplaced).length;
+  const unclassified = project.modules.filter(cabinet => cabinet.kind === 'unknown').length;
   $('layout-progress').textContent = reviewed + ' of ' + project.modules.length + ' cabinets checked' +
-    (unplaced ? ' · ' + unplaced + ' to place' : '');
+    (unplaced ? ' · ' + unplaced + ' to place' : '') +
+    (unclassified ? ' · ' + unclassified + ' types to check' : '');
   setTab('cabinet-objects', objectView === 'cabinet');
   setTab('annotation-objects', objectView === 'annotation');
   const objects = objectView === 'cabinet' ? project.modules : project.annotations;
@@ -179,7 +182,7 @@ function renderObjects() {
     const copy = node('span');
     copy.append(node('strong', label), node('small', description));
     row.append(node('span', cabinet ? object.id : object.kind === 'dimension' ? '↔' : '¶', 'object-code'),
-      copy, node('span', cabinet && object.unplaced ? 'To place' : review ? 'Checked' : 'Review',
+      copy, node('span', cabinet && object.unplaced ? 'To place' : cabinet && object.kind === 'unknown' ? 'Set type' : review ? 'Checked' : 'Review',
         'badge ' + (review && !object.unplaced ? 'reviewed' : 'draft')));
     return row;
   });
@@ -833,6 +836,7 @@ async function importCutList(file) {
   chooseView('layout');
   $('scan-status').hidden = false;
   const status = text => { if (!job.signal.aborted) $('scan-status').textContent = text; };
+  let matchCabinets = false;
   status('Opening the cut list…');
   try {
     const cutList = await readCutListPDF(file, job.signal, status);
@@ -843,6 +847,7 @@ async function importCutList(file) {
     active.modules = applyCutList(active.modules, cutList, hints, linkedIds);
     active.cutList = { name: cutList.name, panelCount: cutList.panels.length };
     const unplaced = active.modules.filter(cabinet => cabinet.cutList && cabinet.unplaced).length;
+    matchCabinets = Boolean(unplaced && photo?.naturalWidth);
     $('underlay').checked = Boolean(unplaced && active.image);
     const rows = cutList.cabinets.reduce((count, cabinet) => count + cabinet.parts.length, 0);
     const placement = unplaced ? unplaced + ' need placement. Open a cabinet and select Place on sketch.'
@@ -859,6 +864,7 @@ async function importCutList(file) {
   } finally {
     finishScan(job);
   }
+  if (matchCabinets && project === active && !job.signal.aborted) await scanSketch();
 }
 
 async function rotatePhoto() {
@@ -877,6 +883,7 @@ async function rotatePhoto() {
       if (cabinet.unplaced) continue;
       const { x, y, w, h } = areaOf(cabinet);
       cabinet.area = { x: 1 - y - h, y: x, w: h, h: w };
+      if (cabinet.frontAxis) cabinet.frontAxis = cabinet.frontAxis === 'row' ? 'column' : 'row';
     }
     for (const note of project.annotations) {
       [note.x, note.y] = [1 - note.y, note.x];

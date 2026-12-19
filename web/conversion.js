@@ -1,4 +1,5 @@
 import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, overlapsBox, readCabinet } from './cabinet-scan.js';
+import { matchCutListOutlines } from './cabinet-match.js';
 import { areaOf } from './diagram.js';
 import { applyCutList, cutListId } from './cut-list.js';
 import { newModule } from './hardware.js';
@@ -87,7 +88,9 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
   const modules = structuredClone(project.modules);
   const annotations = evidenceAnnotations(lines, wholePlan, canvas, project.annotations);
   progress('Tracing cabinet outlines…');
-  const { areas, unlabelled } = findCabinetAreas(canvas, labels, bounds);
+  const { areas, unlabelled, alternatives } = findCabinetAreas(canvas, labels, bounds, {
+    includeAlternatives: Boolean(project.cutList && modules.some(cabinet => cabinet.unplaced)),
+  });
 
   async function readOutline(cabinet, outline, labelled) {
     if (!read) return cabinet;
@@ -124,12 +127,13 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
     if (current && !current.unplaced) continue;
     if (project.cutList && !current) continue;
     const outline = areas.get(label.id);
+    if (current && !outline) continue;
     const box = outline ?? centerArea(label.x, label.y);
     if (modules.some(cabinet => !cabinet.unplaced && overlapsBox(areaOf(cabinet), box))) continue;
     let draft = current ? applyCabinetScan(current, readCabinet([label.line], label.id)) : cabinetFromLabel(label);
     if (outline) draft = await readOutline(draft, outline, true);
     else draft.ocr.warnings.push('The box is placed by the label. Adjust it to the cabinet edges.');
-    if (current) modules[modules.indexOf(current)] = { ...draft, area: box, unplaced: false };
+    if (current) modules[modules.indexOf(current)] = { ...draft, area: box, unplaced: false, sketchGenerated: current.sketchGenerated !== false };
     else modules.push({ ...draft, area: box, sketchGenerated: true });
   }
   for (const outline of project.cutList ? [] : unlabelled) {
@@ -142,10 +146,28 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
       note: 'Outline suggested from the photo. Check this cabinet and its fittings.',
     });
   }
+  if (alternatives.length) {
+    progress('Matching outlines to the cut list…');
+    const matched = matchCutListOutlines(modules, alternatives, canvas.width / canvas.height);
+    for (const { cabinet, area, frontAxis, reason } of matched) {
+      signal.throwIfAborted();
+      const draft = await readOutline(cabinet, area, true);
+      const ocr = draft.ocr ?? { readings: [], evidence: [], warnings: [] };
+      ocr.readings = [reason, ...ocr.readings];
+      modules[modules.indexOf(cabinet)] = {
+        ...draft, ocr, area, frontAxis, unplaced: false, sketchGenerated: cabinet.sketchGenerated !== false,
+      };
+    }
+  }
   const added = modules.length - project.modules.length;
-  const placed = project.modules.filter(cabinet => cabinet.unplaced).length - modules.filter(cabinet => cabinet.unplaced).length;
+  const cutListCabinets = modules.filter(cabinet => cabinet.cutList);
+  const unplaced = cutListCabinets.filter(cabinet => cabinet.unplaced).length;
+  const unclassified = cutListCabinets.filter(cabinet => cabinet.kind === 'unknown').length;
   return { modules, annotations, added,
-    message: project.cutList ? placed + ' cut list cabinets placed. Use Place on sketch for any remaining cabinets.' : undefined,
+    message: project.cutList
+      ? (cutListCabinets.length - unplaced) + ' of ' + cutListCabinets.length + ' cut list cabinets placed · ' +
+        unplaced + ' to place · ' + unclassified + ' types to check.'
+      : undefined,
   };
 }
 
@@ -194,7 +216,7 @@ export async function convertPhoto(photo, project, signal, progress, area = whol
     const result = await convertLayout({ photo, canvas, project, signal, progress, lines: [] });
     return {
       ...result,
-      message: result.added
+      message: result.message ? result.message + ' ' + error.message : result.added
         ? result.added + ' cabinet outlines added. ' + error.message + ' Check dimensions and fittings in the layout.'
         : error.message,
     };

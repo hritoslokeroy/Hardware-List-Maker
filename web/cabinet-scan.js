@@ -185,7 +185,7 @@ export function cabinetFromLabel(label) {
 
 // Find closed outlines from ink strokes on the photographed page, including sloped edges.
 // A cabinet callout can identify the outline, but is not required to propose one.
-export function findCabinetAreas(canvas, labels, bounds) {
+export function findCabinetAreas(canvas, labels, bounds, { includeAlternatives = false } = {}) {
   const reduced = document.createElement('canvas');
   const scale = Math.min(1, 800 / Math.max(canvas.width, canvas.height));
   reduced.width = Math.max(1, Math.round(canvas.width * scale));
@@ -193,7 +193,7 @@ export function findCabinetAreas(canvas, labels, bounds) {
   const ctx = reduced.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(canvas, 0, 0, reduced.width, reduced.height);
   const { width, height, data } = ctx.getImageData(0, 0, reduced.width, reduced.height);
-  const ink = inkMask(data, width, height);
+  const ink = inkMask(data, width, height, includeAlternatives ? 16 : 22);
   const across = strokeSegments(width, height, (x, y) =>
     ink[y * width + x] || (y > 0 && ink[(y - 1) * width + x]) || (y + 1 < height && ink[(y + 1) * width + x]));
   const down = strokeSegments(height, width, (y, x) =>
@@ -216,9 +216,17 @@ export function findCabinetAreas(canvas, labels, bounds) {
     labelled.push(box);
   }
   const candidates = new Map();
+  const alternativeBoxes = new Map();
+  const collect = includeAlternatives ? box => {
+    if (box.w * box.h < width * height * .004) return;
+    const key = [box.x, box.y, box.w, box.h].map(value => Math.round(value / 5)).join(',');
+    const existing = alternativeBoxes.get(key);
+    if (existing) existing.votes++;
+    else alternativeBoxes.set(key, { box, votes: 1 });
+  } : undefined;
   for (let y = .06; y < .96; y += .045) {
     for (let x = .06; x < .96; x += .045) {
-      const box = outlineAround(x * width, y * height, across, down, width, height);
+      const box = outlineAround(x * width, y * height, across, down, width, height, collect);
       if (!box || box.w * box.h < width * height * .005 || labelled.some(other => overlapsBox(box, other))) continue;
       const key = [box.x, box.y, box.w, box.h].map(value => Math.round(value / 4)).join(',');
       const candidate = candidates.get(key);
@@ -231,7 +239,13 @@ export function findCabinetAreas(canvas, labels, bounds) {
     if (!accepted.some(other => overlapsBox(box, other))) accepted.push(box);
     if (accepted.length === 24) break;
   }
-  return { areas, unlabelled: accepted.map(normalize) };
+  const alternatives = [...alternativeBoxes.values()].sort((a, b) => b.votes - a.votes).slice(0, 180)
+    .map(({ box, votes }) => ({
+      area: normalize(box), votes,
+      rowDividers: dividerPositions(across, box.x, box.w, box.y, box.h),
+      columnDividers: dividerPositions(down, box.y, box.h, box.x, box.w),
+    }));
+  return { areas, unlabelled: accepted.map(normalize), alternatives };
 }
 
 function inside(area, x, y) {
@@ -244,7 +258,7 @@ export function overlapsBox(a, b) {
   return w > 0 && h > 0 && w * h > Math.min(a.w * a.h, b.w * b.h) * .3;
 }
 
-function inkMask(data, width, height) {
+function inkMask(data, width, height, threshold) {
   const stride = width + 1;
   const sums = new Uint32Array(stride * (height + 1));
   for (let y = 0; y < height; y++) {
@@ -264,13 +278,26 @@ function inkMask(data, width, height) {
       const sum = sums[bottom * stride + right] - sums[top * stride + right] -
         sums[bottom * stride + left] + sums[top * stride + left];
       const i = y * width + x;
-      mask[i] = data[4 * i] + 22 < sum / ((right - left) * (bottom - top));
+      mask[i] = data[4 * i] + threshold < sum / ((right - left) * (bottom - top));
     }
   }
   return mask;
 }
 
 const lineAt = (line, along) => line.position + line.slope * along;
+
+function dividerPositions(lines, start, span, edge, depth) {
+  const dividers = [];
+  for (const line of lines) {
+    if (line.start > start + 8 || line.end < start + span - 8) continue;
+    const position = lineAt(line, start + span / 2);
+    const margin = Math.max(6, depth * .09);
+    if (position < edge + margin || position > edge + depth - margin ||
+        dividers.some(other => Math.abs(other - position) < margin)) continue;
+    dividers.push(position);
+  }
+  return dividers.sort((a, b) => a - b).map(position => (position - edge) / depth);
+}
 
 function strokeSegments(length, rows, ink) {
   const segments = [];
@@ -317,7 +344,7 @@ function strokeSegments(length, rows, ink) {
   return distinct;
 }
 
-function outlineAround(x, y, across, down, width, height) {
+function outlineAround(x, y, across, down, width, height, collect) {
   const near = (segments, axis, along, side) => segments
     .filter(line => along >= line.start - 8 && along <= line.end + 8 && (lineAt(line, along) - axis) * side > 7)
     .sort((a, b) => Math.abs(lineAt(a, along) - axis) - Math.abs(lineAt(b, along) - axis)).slice(0, 5);
@@ -351,7 +378,9 @@ function outlineAround(x, y, across, down, width, height) {
       const topY = Math.max(0, (topLeft.y + topRight.y) / 2);
       const bottomY = Math.min(height, (bottomLeft.y + bottomRight.y) / 2);
       const box = { x: leftX, y: topY, w: rightX - leftX, h: bottomY - topY };
-      if (box.w >= 22 && box.h >= 22 && (!best || box.w * box.h < best.w * best.h)) best = box;
+      if (box.w < 22 || box.h < 22) continue;
+      collect?.(box);
+      if (!best || box.w * box.h < best.w * best.h) best = box;
     }
   }
   return best;

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="*" Name="Kitchen Hardware Maker" Language="1033" Version="2.5.0"
+  <Product Id="*" Name="Kitchen Hardware Maker" Language="1033" Version="2.6.0"
            Manufacturer="Kitchen Hardware Maker" UpgradeCode="8BE7E6B9-9414-40C4-BECF-23DFD2EE1A62">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" />
     <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />

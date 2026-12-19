@@ -56,6 +56,7 @@ export function normalizeProject(project) {
     };
     if (typeof original.sketchGenerated === 'boolean') cabinet.sketchGenerated = original.sketchGenerated;
     if (typeof original.sketchOutline === 'boolean') cabinet.sketchOutline = original.sketchOutline;
+    if (original.frontAxis === 'row' || original.frontAxis === 'column') cabinet.frontAxis = original.frontAxis;
     if (original.unplaced === true) cabinet.unplaced = true;
     const cutList = normalizeCutListEvidence(original.cutList);
     if (cutList) cabinet.cutList = cutList;
