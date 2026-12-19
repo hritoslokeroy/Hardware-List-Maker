@@ -28,7 +28,48 @@ function pageLines(tokens) {
     if (previous && previous.y - token.y <= 2) previous.tokens.push(token);
     else rows.push({ y: token.y, tokens: [token] });
   }
-  return rows.map(row => row.tokens.sort((a, b) => a.x - b.x).map(token => token.text).join(' ').trim().replace(/\s+/g, ' '));
+  return rows.map(row => ({
+    y: row.y,
+    text: row.tokens.sort((a, b) => a.x - b.x).map(token => token.text).join(' ').trim().replace(/\s+/g, ' '),
+  }));
+}
+
+function tableHeading(line) {
+  const heading = line.replaceAll('_', ' ');
+  return /cabinet.*part.*length.*width/i.test(heading);
+}
+
+const quantityHeading = /qty|quantity/i;
+
+function joinQuantityPages(pages) {
+  let split = false;
+  const partPages = [];
+  const quantityPages = [];
+  for (const lines of pages) {
+    const parts = [];
+    for (const line of lines) {
+      if (tableHeading(line.text)) split = !quantityHeading.test(line.text);
+      else if (split && rowStart.test(line.text) && !sizeLine.test(line.text)) parts.push(line);
+    }
+    if (parts.length) partPages.push(parts);
+
+    const entries = lines.filter(line => !/^(?:page\s+\d+|qty|quantity)$/i.test(line.text));
+    if (entries.length && entries.every(line => /^\d{1,4}$/.test(line.text))) quantityPages.push(entries);
+  }
+  if (!partPages.length) return;
+
+  // Excel can print the Qty column to its own pages. Pair the pages in
+  // print order and require a matching baseline for every row.
+  if (partPages.length !== quantityPages.length || partPages.some((parts, index) => {
+    const quantities = quantityPages[index];
+    return parts.length !== quantities.length ||
+      parts.some((part, row) => Math.abs(part.y - quantities[row].y) > 2);
+  })) {
+    throw new Error('Could not match the separate quantity pages to the part rows. Export the cut list with all columns on the same page width.');
+  }
+  partPages.forEach((parts, index) => parts.forEach((part, row) => {
+    part.text += ' ' + quantityPages[index][row].text;
+  }));
 }
 
 export function parseCutList(pages, name) {
@@ -42,13 +83,12 @@ export function parseCutList(pages, name) {
     if (!cabinets.has(id)) cabinets.set(id, { id, dimensions: {}, parts: [], warnings: [] });
     return cabinets.get(id);
   };
-  for (const [index, tokens] of pages.entries()) {
-    const lines = pageLines(tokens);
+  const textPages = pages.map(pageLines);
+  joinQuantityPages(textPages);
+  for (const [index, lines] of textPages.entries()) {
     hasText ||= lines.length > 0;
-    for (const line of lines) {
-      const heading = line.replaceAll('_', ' ');
-      if (/\bcabinet.*part\b/i.test(heading) &&
-          /length/i.test(heading) && /width/i.test(heading) && /qty|quantity/i.test(heading)) {
+    for (const { text: line } of lines) {
+      if (tableHeading(line)) {
         inTable = true;
         continue;
       }

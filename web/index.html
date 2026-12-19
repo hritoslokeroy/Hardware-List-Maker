@@ -12,7 +12,7 @@
   <div class="shell">
     <aside class="sidebar">
       <a class="brand" href="#layout"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span><span>Kitchen Hardware<small>Maker</small></span></a>
-      <button type="button" class="button accent block" id="import-sketch">＋ Import a sketch</button>
+      <button type="button" class="button accent block" id="import-sketch">＋ Import layout + cut list</button>
       <input type="file" id="sketch-file" accept="image/png,image/jpeg,image/webp,image/bmp" hidden>
       <div class="project-heading"><h2>Projects</h2><button type="button" id="new-project" class="icon-button" aria-label="New blank project">＋</button></div>
       <nav id="project-list" aria-label="Saved projects"></nav>
@@ -33,6 +33,7 @@
           <p class="muted" id="project-meta"></p>
         </div>
         <div class="actions">
+          <button type="button" class="button outline" id="attach-layout" hidden>Add layout image</button>
           <button type="button" class="button outline" id="import-cut-list">Add cut list PDF</button>
           <input type="file" id="cut-list-file" accept=".pdf,application/pdf" hidden>
           <button type="button" class="button subtle" id="rename">Rename</button>
@@ -98,12 +99,16 @@
             <button type="button" class="button primary" id="export-csv">↓ Export CSV</button>
           </div>
         </header>
-        <div class="list-tools">
+        <div id="hardware-inputs" class="scan-status" hidden>
+          <p id="hardware-input-message" role="status"></p>
+          <button type="button" class="button outline compact" id="hardware-import">Add files</button>
+        </div>
+        <div class="list-tools" id="hardware-controls">
           <label>Show <select id="cabinet-filter"></select></label>
           <label class="check"><input type="checkbox" id="semi-modular"> Semi-modular rules</label>
           <label class="check" id="check-order-label"><input type="checkbox" id="check-order"> I checked job-specific fittings and quantities</label>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Hardware item</th><th>Qty</th><th>Unit</th><th>Cabinet</th><th>Status</th></tr></thead><tbody id="hardware-rows"></tbody></table></div>
+        <div class="table-wrap" id="hardware-table"><table><thead><tr><th>Hardware item</th><th>Qty</th><th>Unit</th><th>Cabinet</th><th>Status</th></tr></thead><tbody id="hardware-rows"></tbody></table></div>
         <div id="manual-entries" hidden><h3>Manual additions</h3><div id="manual-rows" class="actions"></div></div>
       </section>
 
@@ -113,6 +118,20 @@
       </section>
     </main>
   </div>
+
+  <dialog id="project-import-dialog" aria-labelledby="project-import-title">
+    <form id="project-import-form">
+      <header class="dialog-header"><div><h2 id="project-import-title">Import client files</h2><p>Choose the layout image and cut list PDF for the same kitchen.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></header>
+      <fieldset><legend>Required files</legend>
+        <div class="fields">
+          <label>Layout image <input type="file" id="client-layout-file" accept="image/png,image/jpeg,image/webp,image/bmp" required></label>
+          <label>Cut list PDF <input type="file" id="client-cut-list-file" accept=".pdf,application/pdf" required></label>
+        </div>
+      </fieldset>
+      <p id="project-import-status" role="status"></p>
+      <footer class="dialog-actions"><button type="submit" id="import-client-files" class="button primary" disabled>Import files</button></footer>
+    </form>
+  </dialog>
 
   <dialog id="cabinet-dialog" aria-labelledby="cabinet-title">
     <form id="cabinet-form">

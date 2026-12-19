@@ -80,6 +80,7 @@ h1 { font-size: clamp(1.8rem, 3.4vw, 2.9rem); font-weight: 760; letter-spacing: 
 .plan-footer button { margin-left: auto; }
 .plan-footer label { display: flex; align-items: center; gap: 3px; }
 .scan-status { color: var(--green); background: #eef6ef; border: 1px solid #dbe8de; border-radius: 7px; margin: 0 13px 13px; padding: 7px 9px; font-size: .86rem; }
+#hardware-inputs button { margin-top: 8px; }
 .inspector .panel-header { padding-bottom: 7px; }
 .inspector-tabs { margin: 0 12px; gap: 8px; justify-content: space-between; }
 .inspector-tabs .tab { font-size: .78rem; }

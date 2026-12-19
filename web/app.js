@@ -13,6 +13,8 @@ const cabinetForm = $('cabinet-form');
 const annotationForm = $('annotation-form');
 const itemForm = $('item-form');
 const nameForm = $('name-form');
+const importDialog = $('project-import-dialog');
+const importForm = $('project-import-form');
 const exampleById = new Map(examples.map(example => [example.id, example]));
 const projects = new Map();
 const units = { pc: 'pc', pair: 'pair', set: 'set', pack: 'pack' };
@@ -76,6 +78,12 @@ function setPhoto() {
     if (photo !== image) return;
     if (!project.aspect || project.aspect === 1.5) project.aspect = image.naturalWidth / image.naturalHeight;
     draw();
+    if (currentView === 'hardware') renderHardware();
+  };
+  image.onerror = () => {
+    if (photo !== image) return;
+    photo = undefined;
+    render();
   };
   photo = image;
   image.src = project.image;
@@ -121,6 +129,7 @@ function render() {
   });
   $('project-list').replaceChildren(...links);
   $('reference-tab').hidden = !sample;
+  $('attach-layout').hidden = Boolean(photo);
   for (const view of ['layout', 'hardware', 'reference']) {
     $(view).hidden = currentView !== view;
     setTab(view + '-tab', currentView === view);
@@ -192,7 +201,19 @@ function cabinetOptions(first) {
   ])) };
 }
 
+function hardwareRequirement() {
+  if (scan) return 'Wait for the current import or scan to finish.';
+  const layout = Boolean(photo?.naturalWidth);
+  const cutList = Boolean(project.cutList?.name);
+  if (!layout && !cutList) return 'Add the layout image and cut list PDF to generate a hardware list.';
+  if (!layout) return 'Add the layout image to generate a hardware list.';
+  if (!cutList) return 'Add the cut list PDF to generate a hardware list.';
+  return '';
+}
+
 function calculation() {
+  const requirement = hardwareRequirement();
+  if (requirement) return { items: [], allChecked: false, ready: false, requirement };
   const modules = filter ? project.modules.filter(cabinet => cabinet.id === filter) : project.modules;
   const extras = filter ? project.extras.filter(item => item.cabinetId === filter) : project.extras;
   const items = assemble(modules, project.rules, extras, project.semiModular, { includeKitchenConsumables: !filter });
@@ -215,7 +236,22 @@ function tableRow(heading, values) {
 }
 
 function renderHardware() {
-  const { items, allChecked, ready } = calculation();
+  const { items, allChecked, ready, requirement } = calculation();
+  $('hardware-inputs').hidden = !requirement;
+  $('hardware-controls').hidden = Boolean(requirement);
+  $('hardware-table').hidden = Boolean(requirement);
+  $('add-item').disabled = Boolean(requirement);
+  $('export-csv').disabled = !items.length;
+  if (requirement) {
+    $('list-status').textContent = '';
+    $('hardware-input-message').textContent = requirement;
+    $('hardware-import').hidden = Boolean(scan);
+    $('hardware-import').textContent = photo?.naturalWidth ? 'Add cut list PDF'
+      : project.cutList ? 'Add layout image' : 'Import both files';
+    $('hardware-rows').replaceChildren();
+    $('manual-entries').hidden = true;
+    return;
+  }
   $('list-status').textContent = (ready ? 'Reviewed list' : 'Draft list') + ' · ' +
     (filter || 'Whole project') + ' · ' + items.length + ' item types';
   options($('cabinet-filter'), cabinetOptions('Whole project'), filter);
@@ -223,7 +259,6 @@ function renderHardware() {
   $('check-order-label').hidden = Boolean(filter);
   $('check-order').disabled = !allChecked;
   $('check-order').checked = ready;
-  $('export-csv').disabled = !items.length;
   const rows = items.map(item => tableRow(item.item, [
     item.quantity, item.unit, item.sources.join(', '),
     node('span', item.needsSize ? 'Size to confirm' : item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked',
@@ -243,8 +278,9 @@ function renderHardware() {
 }
 
 function renderComparison(example) {
-  $('example-note').textContent = example.note;
-  const calculated = assemble(project.modules, project.rules, project.extras, project.semiModular);
+  const requirement = hardwareRequirement();
+  $('example-note').textContent = [example.note, requirement].filter(Boolean).join(' ');
+  const calculated = requirement ? [] : assemble(project.modules, project.rules, project.extras, project.semiModular);
   const rows = example.reference.map(([item, quantity, unit, remark]) => {
     const matchingNames = calculated.filter(entry => hardwareNameKey(entry.item) === hardwareNameKey(item));
     const candidate = unit ? matchingNames.find(entry => entry.unit === unit) : matchingNames.length === 1 && matchingNames[0];
@@ -334,11 +370,12 @@ function previewCabinetParts() {
     section.disabled = section.hidden;
   }
   const cabinet = cabinetFromForm(new FormData(cabinetForm));
+  const requirement = hardwareRequirement();
   const extras = project.extras.filter(item => item.cabinetId === cabinetEdit.id && cabinetEdit.id);
-  const items = assemble([cabinet], project.rules, extras, project.semiModular, { includeKitchenConsumables: false });
+  const items = requirement ? [] : assemble([cabinet], project.rules, extras, project.semiModular, { includeKitchenConsumables: false });
   const missing = missingDetails(cabinet, project.semiModular);
-  $('cabinet-missing').textContent = missing.length ? 'Still needed: ' + missing.join(', ') + '.'
-    : items.length ? 'Confirm your choices before ordering.' : 'No fittings selected.';
+  $('cabinet-missing').textContent = requirement || (missing.length ? 'Still needed: ' + missing.join(', ') + '.'
+    : items.length ? 'Confirm your choices before ordering.' : 'No fittings selected.');
   $('cabinet-parts').replaceChildren(...items.map(item => node('li',
     item.item + ' · ' + item.quantity + ' ' + item.unit + (item.needsSize ? ' · Size to confirm' : ''))));
 }
@@ -641,7 +678,17 @@ plan.addEventListener('dblclick', event => {
 });
 
 function updateScanButtons(busy) {
-  for (const id of ['convert', 'draw-cabinet', 'place-note', 'rescan', 'rotate', 'import-cut-list']) $(id).disabled = busy;
+  for (const id of ['convert', 'draw-cabinet', 'place-note', 'rescan', 'rotate', 'import-sketch', 'attach-layout', 'import-cut-list']) {
+    $(id).disabled = busy;
+  }
+  if (busy && currentView === 'hardware') renderHardware();
+}
+
+function finishScan(job) {
+  if (scan !== job) return;
+  scan = undefined;
+  updateScanButtons(false);
+  if (currentView !== 'layout') render();
 }
 
 async function scanSketch(area = wholePlan, cabinetId = '') {
@@ -676,15 +723,11 @@ async function scanSketch(area = wholePlan, cabinetId = '') {
   } catch (error) {
     status(error.message || 'Could not read the photo. Try selecting a smaller area.');
   } finally {
-    if (scan === job) {
-      scan = undefined;
-      updateScanButtons(false);
-    }
+    finishScan(job);
   }
 }
 
-async function importSketch(file) {
-  if (!file) return;
+async function readSketch(file) {
   const url = URL.createObjectURL(file);
   try {
     const source = new Image();
@@ -698,18 +741,86 @@ async function importSketch(file) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-    const filename = file.name.replace(/\.[^.]+$/, '').slice(0, 120);
-    const newProject = !project.image && project.cutList ? project : emptyProject(filename || 'Kitchen sketch', project.rules);
-    newProject.language = project.language || 'eng';
-    newProject.image = canvas.toDataURL('image/jpeg', .91);
-    newProject.aspect = canvas.width / canvas.height;
-    switchProject(newProject);
-    persist();
-    await scanSketch();
+    return { image: canvas.toDataURL('image/jpeg', .91), aspect: canvas.width / canvas.height };
   } catch {
-    notice('Could not open the sketch. Choose a JPG, PNG, WebP or BMP image.');
+    throw new Error('Could not open the layout image. Choose a JPG, PNG, WebP or BMP file.');
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+async function importSketch(file) {
+  if (!file || scan) return;
+  const active = project;
+  const job = new AbortController();
+  scan = job;
+  updateScanButtons(true);
+  try {
+    const sketch = await readSketch(file);
+    job.signal.throwIfAborted();
+    Object.assign(active, sketch);
+    switchProject(active);
+    persist(true);
+    await scanSketch();
+  } catch (error) {
+    if (!job.signal.aborted) notice(error.message);
+  } finally {
+    finishScan(job);
+  }
+}
+
+function updateImportForm(busy = false) {
+  const layout = $('client-layout-file');
+  const cutList = $('client-cut-list-file');
+  layout.disabled = busy;
+  cutList.disabled = busy;
+  $('import-client-files').disabled = busy || !layout.files.length || !cutList.files.length;
+}
+
+function openImportDialog() {
+  if (scan) return;
+  importForm.reset();
+  $('project-import-status').textContent = '';
+  updateImportForm();
+  importDialog.showModal();
+}
+
+async function importClientFiles(event) {
+  event.preventDefault();
+  const layoutFile = $('client-layout-file').files[0];
+  const pdfFile = $('client-cut-list-file').files[0];
+  if (!layoutFile || !pdfFile || scan) return;
+  const job = new AbortController();
+  const active = project;
+  const cancel = () => job.abort();
+  const status = text => { if (!job.signal.aborted) $('project-import-status').textContent = text; };
+  scan = job;
+  updateScanButtons(true);
+  updateImportForm(true);
+  importDialog.addEventListener('close', cancel, { once: true });
+  try {
+    status('Opening the layout image…');
+    const sketch = await readSketch(layoutFile);
+    job.signal.throwIfAborted();
+    const cutList = await readCutListPDF(pdfFile, job.signal, status);
+    job.signal.throwIfAborted();
+    const name = layoutFile.name.replace(/\.[^.]+$/, '').slice(0, 120) || 'Kitchen project';
+    const next = {
+      ...emptyProject(name, active.rules), ...sketch, language: active.language || 'eng',
+      modules: applyCutList([], cutList),
+      cutList: { name: cutList.name, panelCount: cutList.panels.length },
+    };
+    importDialog.removeEventListener('close', cancel);
+    importDialog.close();
+    switchProject(next);
+    persist();
+    await scanSketch();
+  } catch (error) {
+    status(error.message || 'Could not import the layout and cut list.');
+  } finally {
+    importDialog.removeEventListener('close', cancel);
+    updateImportForm();
+    finishScan(job);
   }
 }
 
@@ -746,10 +857,7 @@ async function importCutList(file) {
   } catch (error) {
     status(error.message || 'Could not read the cut list PDF.');
   } finally {
-    if (scan === job) {
-      scan = undefined;
-      updateScanButtons(false);
-    }
+    finishScan(job);
   }
 }
 
@@ -810,7 +918,16 @@ $('save-layout').addEventListener('click', () => {
   canvas.toBlob(blob => { if (blob) download(blob, name); }, 'image/png');
 });
 $('review-hardware').addEventListener('click', () => chooseView('hardware'));
-$('import-sketch').addEventListener('click', () => $('sketch-file').click());
+$('import-sketch').addEventListener('click', openImportDialog);
+$('attach-layout').addEventListener('click', () => $('sketch-file').click());
+$('hardware-import').addEventListener('click', () => {
+  if (scan) return;
+  if (photo?.naturalWidth) $('cut-list-file').click();
+  else if (project.cutList) $('sketch-file').click();
+  else openImportDialog();
+});
+importForm.addEventListener('change', () => updateImportForm(Boolean(scan)));
+importForm.addEventListener('submit', importClientFiles);
 $('sketch-file').addEventListener('change', event => {
   importSketch(event.target.files[0]);
   event.target.value = '';
@@ -899,6 +1016,7 @@ $('semi-modular').addEventListener('change', event => {
   render();
 });
 $('check-order').addEventListener('change', event => {
+  if (!calculation().allChecked) return;
   project.checked = event.target.checked;
   persist();
   renderHardware();

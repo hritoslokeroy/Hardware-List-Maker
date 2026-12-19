@@ -12,7 +12,7 @@ Use Windows **Settings → Apps → Installed apps** to uninstall. The installer
 
 ## From photo to hardware list
 
-1. **Import a sketch.** Choose a JPG, PNG, WebP or BMP image. The app suggests editable cabinet outlines even if the handwritten IDs are unreadable. It places recognized measurements and writing on the layout. Reimporting the supplied L-shaped example opens its previously reviewed trace and fitting selections as a draft. Select **English + Bengali** and convert again when other sketches use both languages.
+1. **Import layout + cut list.** Choose a JPG, PNG, WebP or BMP layout image and its cut list PDF. Both are required to view or export calculated hardware. The app uses the PDF cabinet IDs and the sketch to build an editable layout. Select **English + Bengali** and convert again when the sketch uses both languages.
 2. Turn on **Show original sketch** to compare with the photo. Move and resize the boxes, draw missing cabinets, and add or correct annotations. **Read area** scans a smaller piece of the drawing. A dimension annotation can update the width, depth or height of a selected cabinet.
 3. Open each cabinet to review its dimensions, doors, drawers, shelves and fittings. Use 0 for an unused count and leave uncertain details as a draft. Choose your actual hinge types, basket sizes and channel lengths.
 4. Check the **Hardware list** for the whole project or one cabinet. Edit the hardware rules and add fittings or fasteners as needed. Use **Export CSV** for Excel and **Export layout PNG** for the clean drawing. Review all cabinets and job-specific fittings before marking the list checked.
@@ -22,9 +22,9 @@ Draft lists include identified fittings with a **Size to confirm** status when a
 
 The example comparison uses quantities read from the supplied order sheets. Blank units, crossed-out rows, uncertain writing, and possible mismatched cabinet callouts are flagged for review. Example layouts omit client contact details. The diagram is an editable trace. Check the original measurements and usable clearances before ordering.
 
-### Add a cut list PDF
+### Use a cut list PDF
 
-Import the sketch, then select **Add cut list PDF** in the project header. Use an Excel or cutting-software export with selectable text and columns for **Cabinet name**, **Part name**, **Cut length**, **Cut width** and **Qty**. The app reads the PDF locally. It groups the parts by cabinet ID across pages and reads explicit overall dimensions written as width × depth × height in millimetres.
+Use an Excel or cutting-software export with selectable text and columns for **Cabinet name**, **Part name**, **Cut length**, **Cut width** and **Qty**. The app reads the PDF locally. It groups parts by cabinet ID across pages, matches separately printed quantity pages to their part rows and reads explicit overall dimensions written as width × depth × height in millimetres. For an existing project, add whichever file is missing from the project header.
 
 Open a cabinet to see its cut sizes and fitting suggestions. Readable sketch IDs and reviewed sketch placements connect the cabinet to the drawing. For any cabinet marked **To place**, open it, select **Place on sketch** and drag its outline over the photo. Unreviewed OCR notes stay in **Measurements & notes**.
 

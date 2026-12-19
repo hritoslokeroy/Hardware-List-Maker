@@ -40,6 +40,29 @@ test('cut list reads continuation pages, repeated parts and separate panel IDs',
   assert.ok(draft.every(cabinet => cabinet.unplaced && !cabinet.confirmed));
 });
 
+test('cut list matches separately printed quantity pages to the part rows', () => {
+  const pages = [
+    page(
+      ['C7', '560 × 300 × 1300'],
+      ['S NOCABINET_NAME', 'PART_NAME', 'CUT_LENGTH', 'CUT_WIDTH'],
+      ['11', 'C7', 'Plain Door', '555.0', '428.3'],
+      ['12', 'P1', 'End Panel', '738', '30'],
+    ),
+    page(['13', 'C7', 'Fixed Shelf', '839', '248']),
+    page([], ['QTY'], ['3'], ['1']),
+    page(['2']),
+  ];
+  const parsed = parseCutList(pages, 'Split cut list.pdf');
+  assert.deepEqual(parsed.cabinets[0].dimensions, { width: 560, depth: 300, height: 1300 });
+  assert.deepEqual(parsed.cabinets[0].parts, [
+    { name: 'Plain Door', length: 555, width: 428.3, quantity: 3, page: 1 },
+    { name: 'Fixed Shelf', length: 839, width: 248, quantity: 2, page: 2 },
+  ]);
+  assert.equal(parsed.panels[0].quantity, 1);
+  assert.throws(() => parseCutList(pages.slice(0, 3), 'Incomplete cut list.pdf'), /separate quantity pages/);
+  assert.throws(() => parseCutList([...pages.slice(0, 3), page([], ['2'])], 'Offset cut list.pdf'), /separate quantity pages/);
+});
+
 test('cut list matches real IDs and replaces guessed outlines without moving manual cabinet edits', () => {
   const manualArea = { x: .12, y: .1, w: .2, h: .2 };
   const pdfArea = { x: .4, y: .3, w: .25, h: .35 };
