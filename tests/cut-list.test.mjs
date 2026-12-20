@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyCutList, parseCutList } from '../web/cut-list.js';
+import { applyCutList, cutListFittingCandidate, parseCutList } from '../web/cut-list.js';
 import { readCabinet } from '../web/cabinet-scan.js';
+import { applyFittingCallout, fittingCallout } from '../web/fitting-scan.js';
 import { newModule } from '../web/hardware.js';
 import { emptyProject, normalizeProject } from '../web/projects.js';
 
@@ -107,11 +108,50 @@ test('sketch callouts and named cut list parts identify fittings before a size i
     ['S NO', 'CABINET NAME', 'PART NAME', 'CUT LENGTH', 'CUT WIDTH', 'QTY'],
     ['11', 'C-11', 'Bottle pullout front', '695', '195', '1'],
     ['12', 'C-12', 'Metabox drawer bottom panel', '390', '470', '2'],
+    ['13', 'C-13', '3D basket fascia', '170', '550', '1'],
   )], 'Workshop cut list.pdf');
-  const [pullout, drawer] = applyCutList([], cutList);
+  const [pullout, drawer, basket] = applyCutList([], cutList);
   assert.equal(pullout.pullout, true);
   assert.equal(pullout.pulloutSize, '');
   assert.equal(drawer.drawerSystem, 'metabox');
   assert.equal(drawer.drawers, 2);
   assert.equal(drawer.slide, '');
+  assert.equal(basket.basket, true);
+  assert.equal(basket.basketSize, '');
+});
+
+test('short sketch callouts distinguish fittings from cut-list fronts after placement', () => {
+  const sidePanels = [['Left Side Panel', '715', '500', '1'], ['Right Side Panel', '715', '500', '1']];
+  const cutList = parseCutList([page(
+    ['S NO', 'CABINET_NAME', 'PART_NAME', 'CUT_LENGTH', 'CUT_WIDTH', 'QTY'],
+    ['1', 'C-21', 'Plain Door', '670', '240', '1'],
+    ['2', 'C-21', ...sidePanels[0]],
+    ['3', 'C-21', ...sidePanels[1]],
+    ['4', 'C-22', 'Plain Door', '135', '510', '1'],
+    ['5', 'C-22', 'Plain Door', '190', '510', '1'],
+    ['6', 'C-22', 'Plain Door', '250', '510', '1'],
+    ['7', 'C-22', ...sidePanels[0]],
+    ['8', 'C-22', ...sidePanels[1]],
+  )], 'Workshop cut list.pdf');
+  const cabinets = applyCutList([], cutList);
+  assert.ok(cabinets.every(cabinet => !cutListFittingCandidate(cabinet)));
+  const [base, drawers] = cabinets.map(cabinet => ({ ...cabinet, unplaced: false }));
+  assert.equal(cutListFittingCandidate(base), 'pullout');
+  assert.equal(cutListFittingCandidate(drawers), 'basket');
+  assert.equal(cutListFittingCandidate({ ...drawers, drawerSystem: 'tandem' }), '');
+  assert.equal(cutListFittingCandidate({ ...base, sketchGenerated: false }), '');
+  assert.equal(cutListFittingCandidate({ ...base, confirmed: true }), '');
+  assert.equal(fittingCallout([{ text: '3D view', confidence: 90 }], 'basket'), '');
+  assert.equal(fittingCallout([{ text: 'BT', confidence: 10 }], 'pullout'), '');
+  const bottleLabel = fittingCallout([{ text: 'B.T.', confidence: 47 }], 'pullout');
+  const basketLabel = fittingCallout([{ text: '3 D', confidence: 60 }], 'basket');
+  assert.equal(bottleLabel, 'B.T.');
+  assert.equal(basketLabel, '3 D');
+  const bottle = applyFittingCallout(base, 'pullout', bottleLabel);
+  const kit = applyFittingCallout(drawers, 'basket', basketLabel);
+  assert.deepEqual([bottle.pullout, bottle.doors, bottle.pulloutSize, bottle.pulloutSlide], [true, 0, '', '']);
+  assert.deepEqual([kit.basket, kit.drawers, kit.basketSize, kit.slide], [true, 3, '', '']);
+  assert.deepEqual(kit.ocr.evidence, ['3 D']);
+  const [reimported] = applyCutList([{ ...bottle, sketchGenerated: true }, kit], cutList);
+  assert.equal(reimported.doors, 0);
 });

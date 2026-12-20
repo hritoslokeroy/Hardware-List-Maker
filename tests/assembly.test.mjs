@@ -180,6 +180,10 @@ test('the basket kit has three channel pairs and the cutlery insert adds no fasc
   const pullout = hardwareFor({ kind: 'base', pulloutSize: '6 × 18', pulloutSlide: 18 });
   assert.deepEqual(pullout.get('18″ pullout channel'), [1, 'pair']);
   assert.deepEqual(pullout.get('5/8″ screw'), [20, 'pc']);
+  const pending = hardwareFor({ kind: 'base', pullout: true });
+  assert.deepEqual(pending.get('Pullout channel'), [1, 'pair']);
+  assert.deepEqual(pending.get('36 mm screw'), pullout.get('36 mm screw'));
+  assert.deepEqual(pending.get('5/8″ screw'), pullout.get('5/8″ screw'));
   const tandem = hardwareFor({ kind: 'drawer', drawerSystem: 'tandem', slide: 20, drawers: 1 });
   assert.deepEqual(tandem.get('20″ tandem basket'), [1, 'pair']);
   assert.equal(tandem.has('20″ drawer channel'), false);

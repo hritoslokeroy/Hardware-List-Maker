@@ -2,7 +2,7 @@ import { assemble, baseKinds, basketDimensions, cabinetNumberFields, cornerKinds
 import { createExample, examples } from './examples.js';
 import { drawPlan, areaOf, hitObject } from './diagram.js';
 import { convertPhoto, nextCabinetId, wholePlan } from './conversion.js';
-import { applyCutList } from './cut-list.js';
+import { applyCutList, cutListFittingCandidate } from './cut-list.js';
 import { readCutListPDF } from './cut-list-pdf.js';
 import { emptyProject, normalizeProject, openProjectDatabase, readProjects, saveProject, uid } from './projects.js';
 import { cutListSketchHints } from './reviewed-sketch.js';
@@ -847,7 +847,7 @@ async function importCutList(file) {
     active.modules = applyCutList(active.modules, cutList, hints, linkedIds);
     active.cutList = { name: cutList.name, panelCount: cutList.panels.length };
     const unplaced = active.modules.filter(cabinet => cabinet.cutList && cabinet.unplaced).length;
-    matchCabinets = Boolean(unplaced && photo?.naturalWidth);
+    matchCabinets = Boolean(photo?.naturalWidth && (unplaced || active.modules.some(cutListFittingCandidate)));
     $('underlay').checked = Boolean(unplaced && active.image);
     const rows = cutList.cabinets.reduce((count, cabinet) => count + cabinet.parts.length, 0);
     const placement = unplaced ? unplaced + ' need placement. Open a cabinet and select Place on sketch.'

@@ -90,8 +90,7 @@ function fittingCounts(module, workshop) {
   const drawers = module.drawers || 0;
   // The drawer count can already include the selected basket kit.
   const channelDrawers = Math.max(drawers, basketChannels);
-  // Keep the pullout fixing allowance based on the specified fitting.
-  const pullout = Boolean(basketDimensions(module.pulloutSize) || module.pulloutSlide);
+  const pullout = Boolean(module.pullout || basketDimensions(module.pulloutSize) || module.pulloutSlide);
   return {
     standard: hinge === 'standard' ? otherDoors : 0,
     right: cornerRight + (hinge === 'right' ? otherDoors : 0),
@@ -167,10 +166,10 @@ export function missingDetails(module, semiModular = false) {
   if (!workshop && module.doors > 0 && !module.hinge) missing.push('hinge type');
   if (!module.slide && (fittings.slides || fittings.metabox || fittings.tandem || module.drawers > 0)) missing.push('channel length');
   if (module.basket && !basketDimensions(module.basketSize)) missing.push('basket width × depth');
-  if ((module.pullout || fittings.pullout) && !basketDimensions(module.pulloutSize)) {
+  if (fittings.pullout && !basketDimensions(module.pulloutSize)) {
     missing.push('pullout width × depth');
   }
-  if ((module.pullout || fittings.pullout) && !module.pulloutSlide) missing.push('pullout channel length');
+  if (fittings.pullout && !module.pulloutSlide) missing.push('pullout channel length');
   if (workshop && upperKinds.has(module.kind) && (!module.topPutty || !module.bottomPutty) && !module.width) {
     missing.push('cabinet width or both putty lengths');
   }
@@ -214,7 +213,7 @@ export function assemble(modules, rules, extras, semiModular = false, { includeK
       }
       add('PVC cutlery tray', 'pc', 1, module.id, module.confirmed);
     }
-    if (module.pullout || counts.pullout) {
+    if (counts.pullout) {
       const size = basketDimensions(module.pulloutSize);
       const length = module.pulloutSlide ? module.pulloutSlide + '″' : '';
       add(size ? size + ' 3-shelf bottle pullout' : 'Bottle pullout', 'set', 1, module.id, module.confirmed, size ? size + ' in' : '');

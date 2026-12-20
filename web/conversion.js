@@ -1,7 +1,8 @@
 import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, overlapsBox, readCabinet } from './cabinet-scan.js';
 import { matchCutListOutlines } from './cabinet-match.js';
 import { areaOf } from './diagram.js';
-import { applyCutList, cutListId } from './cut-list.js';
+import { applyCutList, cutListFittingCandidate, cutListId } from './cut-list.js';
+import { applyFittingCallout, readFittingCallout } from './fitting-scan.js';
 import { newModule } from './hardware.js';
 import { withScanner } from './ocr.js';
 import { uid } from './projects.js';
@@ -157,6 +158,21 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
       modules[modules.indexOf(cabinet)] = {
         ...draft, ocr, area, frontAxis, unplaced: false, sketchGenerated: cabinet.sketchGenerated !== false,
       };
+    }
+  }
+  if (project.cutList && read) {
+    for (const [index, cabinet] of modules.entries()) {
+      const fitting = cutListFittingCandidate(cabinet);
+      if (!fitting) continue;
+      signal.throwIfAborted();
+      progress('Checking fitting labels in ' + cabinet.id + '…');
+      try {
+        const callout = cabinet[fitting] ? '' : await readFittingCallout(read, photo, areaOf(cabinet), fitting);
+        if (callout || cabinet[fitting]) modules[index] = applyFittingCallout(cabinet, fitting, callout);
+      } catch {
+        signal.throwIfAborted();
+        break;
+      }
     }
   }
   const added = modules.length - project.modules.length;

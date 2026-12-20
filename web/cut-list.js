@@ -164,6 +164,20 @@ function partCounts(parts) {
   };
 }
 
+export function cutListFittingCandidate(cabinet) {
+  const parts = cabinet.cutList?.parts;
+  if (!parts?.length || cabinet.unplaced || cabinet.confirmed || cabinet.sketchGenerated === false) return '';
+  const { doors, shelves } = partCounts(parts);
+  if (cabinet.kind === 'drawer' && cabinet.drawerSystem === 'slides' && !cabinet.basket && !cabinet.pullout &&
+      cabinet.drawers === 3 && cabinet.doors === 0 && doors === 3) return 'basket';
+  if (cabinet.kind === 'base' && cabinet.fullVerticals === 2 && cabinet.doors === 1 &&
+      !cabinet.drawers && !cabinet.basket && doors === 1 && !shelves) {
+    const front = parts.find(part => /\bdoors?\b/i.test(part.name));
+    if (front.width <= 360 && front.length >= 1.8 * front.width) return 'pullout';
+  }
+  return '';
+}
+
 function fromParts(entry) {
   const { doors, shelves, drawerBottoms, drawerBacks, fixedShelves } = partCounts(entry.parts);
   const details = {};
@@ -263,6 +277,7 @@ export function applyCutList(cabinets, cutList, sketchHints = new Map(), linkedI
     }
     if (!baseKinds.has(details.kind) && details.kind !== undefined) delete details.fullVerticals;
     const current = byId.get(entry.id);
+    if (current?.pullout && current.doors === 0 && details.doors === 1) details.doors = 0;
     const automatic = current && !current.confirmed &&
       (current.sketchGenerated ?? (current.unplaced || /^Outline suggested from the (?:photo|image)\./.test(current.note ?? '')));
     const cabinet = current ?? { ...newModule(entry.id), unplaced: !hint?.area };
