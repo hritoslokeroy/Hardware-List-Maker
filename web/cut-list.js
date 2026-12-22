@@ -3,13 +3,15 @@ import { baseKinds, basketKitPattern, bottlePulloutPattern, kinds, newModule } f
 const measures = ['width', 'depth', 'height'];
 const code = String.raw`[CP]\s*[-–.]?\s*\d{1,3}`;
 const number = String.raw`\d{1,5}(?:[.,]\d+)?`;
+const rowNumber = String.raw`(?:\d{1,5}\s+)?`;
 const sizeLine = new RegExp(
-  '^(' + code + ')\\s+(' + number + ')\\s*[×x]\\s*(' + number + ')\\s*[×x]\\s*(' + number + ')(?:\\s*mm)?$', 'i',
+  '^' + rowNumber + '(' + code + ')\\s+(' + number + ')\\s*[×x]\\s*(' + number + ')\\s*[×x]\\s*(' + number + ')(?:\\s*mm)?$', 'i',
 );
 const partLine = new RegExp(
-  '^(?:\\d{1,5}\\s+)?(' + code + ')\\s+(?:(.+?)\\s+)?(' + number + ')\\s+(' + number + ')\\s+(\\d{1,4})$', 'i',
+  '^' + rowNumber + '(' + code + ')\\s+(?:(.+?)\\s+)?(' + number + ')\\s+(' + number + ')\\s+(\\d{1,4})$', 'i',
 );
-const rowStart = new RegExp('^(?:\\d{1,5}\\s+)?' + code + '(?:\\s|$)', 'i');
+const rowStart = new RegExp('^' + rowNumber + code + '(?:\\s|$)', 'i');
+const quantityHeading = /qty|quantity/i;
 
 const dimension = value => Number.isFinite(value) && value > 0 && value <= 15000;
 const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
@@ -28,18 +30,25 @@ function pageLines(tokens) {
     if (previous && previous.y - token.y <= 2) previous.tokens.push(token);
     else rows.push({ y: token.y, tokens: [token] });
   }
-  return rows.map(row => ({
+  const lines = rows.map(row => ({
     y: row.y,
     text: row.tokens.sort((a, b) => a.x - b.x).map(token => token.text).join(' ').trim().replace(/\s+/g, ' '),
   }));
+  for (const [index, line] of lines.entries()) {
+    line.heading = tableHeading(line, [lines[index - 1], lines[index + 1]]);
+  }
+  return lines;
 }
 
-function tableHeading(line) {
-  const heading = line.replaceAll('_', ' ');
-  return /cabinet.*part.*length.*width/i.test(heading);
+function tableHeading(line, neighbours) {
+  if (!/cabinet.*part/i.test(line.text)) return null;
+  // Narrow Excel columns can put the first part of CUT_LENGTH and CUT_WIDTH
+  // on a separate line. Qty may be on either line of the same header.
+  const adjacent = neighbours.filter(other => other && Math.abs(line.y - other.y) <= 24 && !rowStart.test(other.text));
+  const heading = [line, ...adjacent].map(other => other.text.replaceAll('_', ' ')).join(' ');
+  if (!/leng(?:th)?\b/i.test(heading) || !/wid(?:th)?\b/i.test(heading)) return null;
+  return { hasQuantity: quantityHeading.test(heading) };
 }
-
-const quantityHeading = /qty|quantity/i;
 
 function joinQuantityPages(pages) {
   let split = false;
@@ -48,7 +57,7 @@ function joinQuantityPages(pages) {
   for (const lines of pages) {
     const parts = [];
     for (const line of lines) {
-      if (tableHeading(line.text)) split = !quantityHeading.test(line.text);
+      if (line.heading) split = !line.heading.hasQuantity;
       else if (split && rowStart.test(line.text) && !sizeLine.test(line.text)) parts.push(line);
     }
     if (parts.length) partPages.push(parts);
@@ -87,8 +96,8 @@ export function parseCutList(pages, name) {
   joinQuantityPages(textPages);
   for (const [index, lines] of textPages.entries()) {
     hasText ||= lines.length > 0;
-    for (const { text: line } of lines) {
-      if (tableHeading(line)) {
+    for (const { text: line, heading } of lines) {
+      if (heading) {
         inTable = true;
         continue;
       }
@@ -164,12 +173,15 @@ function partCounts(parts) {
   };
 }
 
-export function cutListFittingCandidate(cabinet) {
+export function cutListFittingCandidate(cabinet, { includeUnplaced = false } = {}) {
   const parts = cabinet.cutList?.parts;
-  if (!parts?.length || cabinet.unplaced || cabinet.confirmed || cabinet.sketchGenerated === false) return '';
-  const { doors, shelves } = partCounts(parts);
+  if (!parts?.length || (!includeUnplaced && cabinet.unplaced) || cabinet.confirmed || cabinet.sketchGenerated === false) return '';
+  const { doors, shelves, drawerBottoms, drawerBacks } = partCounts(parts);
   if (cabinet.kind === 'drawer' && cabinet.drawerSystem === 'slides' && !cabinet.basket && !cabinet.pullout &&
-      cabinet.drawers === 3 && cabinet.doors === 0 && doors === 3) return 'basket';
+      cabinet.doors === 0 && doors === cabinet.drawers) {
+    if (doors >= 2 && drawerBottoms === doors && drawerBacks === doors) return 'tandem';
+    if (doors === 3) return 'basket';
+  }
   if (cabinet.kind === 'base' && cabinet.fullVerticals === 2 && cabinet.doors === 1 &&
       !cabinet.drawers && !cabinet.basket && doors === 1 && !shelves) {
     const front = parts.find(part => /\bdoors?\b/i.test(part.name));
@@ -189,7 +201,7 @@ function fromParts(entry) {
   const plainFronts = entry.parts.filter(part => /^plain\s+door$/i.test(part.name));
   const frontCount = plainFronts.reduce((sum, part) => sum + part.quantity, 0);
   const sideHeight = Math.max(0, ...sidePanels.map(part => part.length));
-  const stackedFronts = fullSides && depth >= 420 && frontCount === doors && doors >= 3 &&
+  const stackedFronts = fullSides && depth >= 400 && frontCount === doors && doors >= 3 &&
     new Set(plainFronts.map(part => part.length)).size >= 3 &&
     plainFronts.every(part => part.length < sideHeight * .5 && Math.abs(part.width - plainFronts[0].width) <= 4) &&
     plainFronts.reduce((sum, part) => sum + part.length * part.quantity, 0) <= sideHeight * 1.03;

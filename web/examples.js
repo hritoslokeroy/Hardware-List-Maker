@@ -166,7 +166,7 @@ export const examples = [
 
 export function createExample(example) {
   return {
-    ...emptyProject(example.title), key: example.id, sample: example.id,
+    ...emptyProject(example.title), key: example.id, sample: example.id, screwsByFront: false,
     modules: example.cabinets.map(({ area: box, ...cabinet }) => ({
       ...cabinet, area: { x: box[0], y: box[1], w: box[2], h: box[3] },
     })),

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { applyCutList, cutListFittingCandidate, parseCutList } from '../web/cut-list.js';
 import { readCabinet } from '../web/cabinet-scan.js';
 import { applyFittingCallout, fittingCallout } from '../web/fitting-scan.js';
-import { newModule } from '../web/hardware.js';
+import { assemble, newModule } from '../web/hardware.js';
 import { emptyProject, normalizeProject } from '../web/projects.js';
 
 function page(...rows) {
@@ -62,6 +62,30 @@ test('cut list matches separately printed quantity pages to the part rows', () =
   assert.equal(parsed.panels[0].quantity, 1);
   assert.throws(() => parseCutList(pages.slice(0, 3), 'Incomplete cut list.pdf'), /separate quantity pages/);
   assert.throws(() => parseCutList([...pages.slice(0, 3), page([], ['2'])], 'Offset cut list.pdf'), /separate quantity pages/);
+});
+
+test('numbered sizes and wrapped cut list headers retain upper cabinet hanging dimensions', () => {
+  const cutList = parseCutList([
+    page(
+      ['1', 'C-21', '900x300x600'],
+      ['2', 'C-22', '1392 x 300 x 600'],
+      ['3', 'C-23', '348 × 300 × 600'],
+      ['CUT_LENG', 'CUT_WID'],
+      ['S NO', 'CABINET_NAME', 'PART_NAME', 'QTY'],
+      ['TH', 'TH'],
+      ['1', 'C-21', 'Plain Door', '295', '595', '3'],
+      ['2', 'C-22', 'Left Door', '343', '595', '4'],
+    ),
+    page(['3', 'C-23', 'Plain Door', '343', '595', '1'], ['4', 'P2', 'End Panel', '63', '798', '1']),
+  ], 'Numbered sizes.pdf');
+  const cabinets = applyCutList([], cutList);
+  assert.deepEqual(cabinets.map(cabinet => [cabinet.kind, cabinet.width, cabinet.depth, cabinet.height]), [
+    ['wall', 900, 300, 600], ['wall', 1392, 300, 600], ['wall', 348, 300, 600],
+  ]);
+  assert.equal(cutList.panels.length, 1);
+  const items = assemble(cabinets, [], [], true);
+  assert.equal(items.find(row => row.item === '30 mm screw').quantity, 20);
+  assert.equal(items.find(row => row.item === '50 mm screw').quantity, 20);
 });
 
 test('cut list matches real IDs and replaces guessed outlines without moving manual cabinet edits', () => {
@@ -142,6 +166,9 @@ test('short sketch callouts distinguish fittings from cut-list fronts after plac
   assert.equal(cutListFittingCandidate({ ...base, sketchGenerated: false }), '');
   assert.equal(cutListFittingCandidate({ ...base, confirmed: true }), '');
   assert.equal(fittingCallout([{ text: '3D view', confidence: 90 }], 'basket'), '');
+  assert.equal(fittingCallout([{ text: '3D 500', confidence: 56 }], 'basket'), '3D 500');
+  assert.equal(fittingCallout([{ text: 'T.D. (2)', confidence: 60 }], 'tandem', 2), 'T.D. (2)');
+  assert.equal(fittingCallout([{ text: 'TD-3', confidence: 60 }], 'tandem', 2), '');
   assert.equal(fittingCallout([{ text: 'BT', confidence: 10 }], 'pullout'), '');
   const bottleLabel = fittingCallout([{ text: 'B.T.', confidence: 47 }], 'pullout');
   const basketLabel = fittingCallout([{ text: '3 D', confidence: 60 }], 'basket');

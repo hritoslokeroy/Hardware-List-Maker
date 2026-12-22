@@ -108,7 +108,7 @@
           <label class="check"><input type="checkbox" id="semi-modular"> Semi-modular rules</label>
           <label class="check" id="check-order-label"><input type="checkbox" id="check-order"> I checked job-specific fittings and quantities</label>
         </div>
-        <div class="table-wrap" id="hardware-table"><table><thead><tr><th>Hardware item</th><th>Qty</th><th>Unit</th><th>Cabinet</th><th>Status</th></tr></thead><tbody id="hardware-rows"></tbody></table></div>
+        <div class="table-wrap" id="hardware-table"><table><thead><tr><th>Hardware item</th><th title="Select a whole-project quantity to record a reviewed total">Qty</th><th>Unit</th><th>Cabinet</th><th>Status</th></tr></thead><tbody id="hardware-rows"></tbody></table></div>
         <div id="manual-entries" hidden><h3>Manual additions</h3><div id="manual-rows" class="actions"></div></div>
       </section>
 
@@ -229,8 +229,20 @@
   <dialog id="rules-dialog" aria-labelledby="rules-title">
     <form id="rules-form">
       <header class="dialog-header"><div><h2 id="rules-title">Hardware rules</h2><p>Set quantities for the active job. Use {length} in channel names to insert the length.</p></div><button type="button" class="icon-button close" aria-label="Close">×</button></header>
+      <fieldset><legend>Lower cabinet fasteners</legend>
+        <label class="check"><input type="checkbox" id="screws-by-front"> Count 36 mm screws per front</label>
+        <p class="muted">Use five per door and ten per drawer fascia when the cabinet’s top fixing is set to automatic.</p>
+      </fieldset>
       <div id="rules-list"></div>
       <footer class="dialog-actions"><button type="button" class="button outline" id="add-rule">＋ Add rule</button><button type="submit" class="button primary">Save rules</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="quantity-dialog" aria-labelledby="quantity-title">
+    <form id="quantity-form">
+      <header class="dialog-header"><div><h2 id="quantity-title"></h2><p id="calculated-quantity"></p></div><button type="button" class="icon-button close" aria-label="Close">×</button></header>
+      <label><span>Reviewed whole-project quantity (<span id="quantity-unit"></span>)</span><input id="reviewed-quantity" type="number" min="1" max="999999" required></label>
+      <footer class="dialog-actions"><button type="button" class="button outline" id="restore-calculated-quantity">Use calculated quantity</button><button type="submit" class="button primary">Save quantity</button></footer>
     </form>
   </dialog>
 

@@ -8,7 +8,8 @@ const workshopRulesRevision = 4;
 export function emptyProject(name, rules = initialRules) {
   return {
     key: uid(), name, aspect: 1.5, image: '', modules: [], annotations: [],
-    extras: [], checked: false, semiModular: true, workshopRulesRevision, rules: structuredClone(rules),
+    extras: [], reviewedQuantities: [], checked: false, semiModular: true, screwsByFront: true,
+    workshopRulesRevision, rules: structuredClone(rules),
   };
 }
 
@@ -16,7 +17,7 @@ export function normalizeProject(project) {
   const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : '';
   const position = value => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : .1;
   const fieldNumber = value => Number.isSafeInteger(value) && value >= 0 && value <= 15000 ? value : '';
-  const arrays = ['modules', 'annotations', 'extras', 'rules'];
+  const arrays = ['modules', 'annotations', 'extras', 'rules', 'reviewedQuantities'];
   if (!project || !Array.isArray(project.modules) || !text(project.name, 120).trim() ||
       arrays.some(key => project[key] !== undefined && !Array.isArray(project[key]))) {
     throw new Error('Choose a Kitchen Hardware Maker project backup.');
@@ -27,6 +28,7 @@ export function normalizeProject(project) {
   safe.image = /^data:image\/(?:jpeg|png|webp);base64,[\w+/=]+$/.test(project.image ?? '') ? project.image : '';
   safe.aspect = Number.isFinite(project.aspect) && project.aspect > 0 ? project.aspect : 1.5;
   safe.semiModular = project.semiModular === true;
+  safe.screwsByFront = project.screwsByFront === true;
   if (text(project.cutList?.name, 160)) {
     safe.cutList = {
       name: text(project.cutList.name, 160),
@@ -93,6 +95,9 @@ export function normalizeProject(project) {
     validUnit(item.unit) && Number.isSafeInteger(item.quantity) && item.quantity > 0 && item.quantity <= 999999)
     .map(item => ({ item: text(item.item, 120), unit: item.unit, quantity: item.quantity,
       cabinetId: ids.has(item.cabinetId) ? item.cabinetId : '' }));
+  safe.reviewedQuantities = (project.reviewedQuantities ?? []).filter(item => item && text(item.item, 120).trim() &&
+    validUnit(item.unit) && Number.isSafeInteger(item.quantity) && item.quantity > 0 && item.quantity <= 999999)
+    .map(item => ({ item: text(item.item, 120), unit: item.unit, quantity: item.quantity, needsSize: item.needsSize === true }));
   if (project.rules) {
     const sourceTypes = ['standard', 'right', 'wide', 'offset', 'handles', 'shelves', 'slides', 'tandem', 'metabox', 'microwave', 'modules'];
     safe.rules = project.rules.filter(rule => rule && sourceTypes.includes(rule.source) && text(rule.item, 120).trim() &&

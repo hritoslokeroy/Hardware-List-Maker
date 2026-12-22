@@ -1,5 +1,5 @@
 import { applyCabinetScan, cabinetFromLabel, findCabinetAreas, locateCabinetLabels, overlapsBox, readCabinet } from './cabinet-scan.js';
-import { matchCutListOutlines } from './cabinet-match.js';
+import { drawerFittingOutlines, matchCutListOutlines } from './cabinet-match.js';
 import { areaOf } from './diagram.js';
 import { applyCutList, cutListFittingCandidate, cutListId } from './cut-list.js';
 import { applyFittingCallout, readFittingCallout } from './fitting-scan.js';
@@ -162,13 +162,28 @@ async function convertLayout({ photo, canvas, project, signal, progress, lines, 
   }
   if (project.cutList && read) {
     for (const [index, cabinet] of modules.entries()) {
-      const fitting = cutListFittingCandidate(cabinet);
+      const fitting = cutListFittingCandidate(cabinet, { includeUnplaced: true });
       if (!fitting) continue;
+      if (cabinet.unplaced && (fitting === 'pullout' || modules.some(other => other !== cabinet &&
+          other.unplaced && other.drawers === cabinet.drawers &&
+          cutListFittingCandidate(other, { includeUnplaced: true }) === fitting))) continue;
       signal.throwIfAborted();
       progress('Checking fitting labels in ' + cabinet.id + '…');
       try {
-        const callout = cabinet[fitting] ? '' : await readFittingCallout(read, photo, areaOf(cabinet), fitting);
-        if (callout || cabinet[fitting]) modules[index] = applyFittingCallout(cabinet, fitting, callout);
+        if (fitting === 'pullout' && cabinet.pullout) {
+          modules[index] = applyFittingCallout(cabinet, fitting, '');
+          continue;
+        }
+        const regions = cabinet.unplaced
+          ? drawerFittingOutlines(cabinet, alternatives, canvas.width / canvas.height,
+            modules.filter(other => !other.unplaced).map(areaOf))
+          : [{ area: areaOf(cabinet), frontAxis: cabinet.frontAxis }];
+        for (const { area, frontAxis } of regions) {
+          const callout = await readFittingCallout(read, photo, area, fitting, { frontAxis, drawers: cabinet.drawers });
+          if (!callout) continue;
+          modules[index] = applyFittingCallout({ ...cabinet, area, frontAxis, unplaced: false, sketchGenerated: true }, fitting, callout);
+          break;
+        }
       } catch {
         signal.throwIfAborted();
         break;

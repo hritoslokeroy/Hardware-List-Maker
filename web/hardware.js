@@ -125,7 +125,7 @@ function puttyScrews(module) {
   return Math.ceil(top / 300) + Math.ceil(bottom / 300);
 }
 
-function assemblyParts(module, fittings) {
+function assemblyParts(module, fittings, screwsByFront) {
   const hingePairs = fittings.standard + fittings.right + fittings.wide + fittings.offset;
   const channelPairs = fittings.slides + fittings.metabox + Number(fittings.pullout);
   const basketFronts = fittings.basketFronts + Number(fittings.pullout);
@@ -145,7 +145,12 @@ function assemblyParts(module, fittings) {
   const shortBrackets = Number.isInteger(module.shortScrewBrackets) ? module.shortScrewBrackets : (module.frameVerticals || 0) + 2 * hardwareUnits;
   const joins = Number(module.leftJoin === 'frame') + Number(module.rightJoin === 'frame');
   const fixing = frameFixing(module, hardwareUnits);
-  const frameScrews = { hardware: 8, door: 4, none: 0 }[fixing];
+  let frameScrews = { hardware: 8, door: 4, none: 0 }[fixing];
+  if (screwsByFront && !module.frameFixing) {
+    const drawers = module.drawers || 0;
+    const drawerFronts = module.drawerSystem === 'tandem' ? drawers + fittings.basketFronts : Math.max(drawers, fittings.basketFronts);
+    frameScrews = 5 * (module.doors || 0) + 10 * drawerFronts + 8 * Number(fittings.pullout);
+  }
   return [
     ['1 × 1 L bracket', brackets], ['36 mm screw', frameScrews],
     ['30 mm screw', 3 * joins], ['25 mm screw', 2 * brackets], ['5/8″ screw', fittingScrews + 2 * shortBrackets],
@@ -186,7 +191,7 @@ export function missingDetails(module, semiModular = false) {
   return missing;
 }
 
-export function assemble(modules, rules, extras, semiModular = false, { includeKitchenConsumables = true } = {}) {
+export function assemble(modules, rules, extras, semiModular = false, { includeKitchenConsumables = true, screwsByFront = false } = {}) {
   const items = new Map();
   const add = (item, unit, quantity, source, confirmed, size) => {
     if (!quantity) return;
@@ -232,7 +237,7 @@ export function assemble(modules, rules, extras, semiModular = false, { includeK
       add(item, rule.unit, counts[rule.source] * rule.rate, module.id, module.confirmed, size);
     }
     if (workshop) {
-      for (const [item, quantity] of assemblyParts(module, counts)) {
+      for (const [item, quantity] of assemblyParts(module, counts, screwsByFront)) {
         add(item, 'pc', quantity, module.id, module.confirmed);
       }
     }
@@ -251,6 +256,19 @@ export function assemble(modules, rules, extras, semiModular = false, { includeK
   return [...items.values()].map(row => ({ ...row, sources: [...row.sources] }));
 }
 
+export function hardwareQuantityKey(row) {
+  return JSON.stringify([row.item, row.unit, Boolean(row.needsSize)]);
+}
+
+export function applyReviewedQuantities(items, reviewedQuantities) {
+  const totals = new Map(reviewedQuantities.map(row => [hardwareQuantityKey(row), row.quantity]));
+  return items.map(item => {
+    const quantity = totals.get(hardwareQuantityKey(item));
+    if (quantity === undefined) return item;
+    return { ...item, quantity, calculatedQuantity: item.quantity, draftQuantity: item.needsSize ? quantity : 0 };
+  });
+}
+
 function csvField(value) {
   let string = String(value);
   if (/^\s*[=+\-@]/.test(string) || /^[\t\r\n]/.test(string)) string = "'" + string;
@@ -263,7 +281,8 @@ export function exportRows(items, project, ready) {
     ...items.map(item => [
       project, ready ? 'Reviewed' : 'Draft', item.item, item.quantity, item.unit,
       item.draftQuantity, item.sources.join(', '),
-      item.size ?? '', item.needsSize ? 'Size to confirm' : item.draftQuantity ? 'Quantity to check' : 'Checked',
+      item.size ?? '', item.needsSize ? 'Size to confirm' : item.calculatedQuantity !== undefined ? 'Reviewed quantity'
+        : item.draftQuantity ? 'Quantity to check' : 'Checked',
     ]),
   ].map(row => row.map(csvField).join(',')).join('\r\n');
 }

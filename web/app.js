@@ -1,4 +1,4 @@
-import { assemble, baseKinds, basketDimensions, cabinetNumberFields, cornerKinds, exportRows, hardwareNameKey, isFittedCabinet, kinds, missingDetails, newModule, sources, upperKinds } from './hardware.js';
+import { applyReviewedQuantities, assemble, baseKinds, basketDimensions, cabinetNumberFields, cornerKinds, exportRows, hardwareNameKey, hardwareQuantityKey, isFittedCabinet, kinds, missingDetails, newModule, sources, upperKinds } from './hardware.js';
 import { createExample, examples } from './examples.js';
 import { drawPlan, areaOf, hitObject } from './diagram.js';
 import { convertPhoto, nextCabinetId, wholePlan } from './conversion.js';
@@ -12,6 +12,7 @@ const plan = $('plan');
 const cabinetForm = $('cabinet-form');
 const annotationForm = $('annotation-form');
 const itemForm = $('item-form');
+const quantityForm = $('quantity-form');
 const nameForm = $('name-form');
 const importDialog = $('project-import-dialog');
 const importForm = $('project-import-form');
@@ -31,6 +32,7 @@ let scan;
 let cabinetEdit;
 let annotationEdit;
 let itemEdit;
+let quantityEdit;
 let filter = '';
 let toastTimer;
 
@@ -219,7 +221,10 @@ function calculation() {
   if (requirement) return { items: [], allChecked: false, ready: false, requirement };
   const modules = filter ? project.modules.filter(cabinet => cabinet.id === filter) : project.modules;
   const extras = filter ? project.extras.filter(item => item.cabinetId === filter) : project.extras;
-  const items = assemble(modules, project.rules, extras, project.semiModular, { includeKitchenConsumables: !filter });
+  const calculated = assemble(modules, project.rules, extras, project.semiModular, {
+    includeKitchenConsumables: !filter, screwsByFront: project.screwsByFront,
+  });
+  const items = filter ? calculated : applyReviewedQuantities(calculated, project.reviewedQuantities);
   const allChecked = project.modules.length > 0 && project.modules.every(cabinet => cabinet.confirmed) &&
     items.every(item => !item.needsSize);
   return { items, allChecked, ready: allChecked && project.checked };
@@ -262,11 +267,14 @@ function renderHardware() {
   $('check-order-label').hidden = Boolean(filter);
   $('check-order').disabled = !allChecked;
   $('check-order').checked = ready;
-  const rows = items.map(item => tableRow(item.item, [
-    item.quantity, item.unit, item.sources.join(', '),
-    node('span', item.needsSize ? 'Size to confirm' : item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked',
-      'badge ' + (item.draftQuantity ? 'draft' : 'reviewed')),
-  ]));
+  const rows = items.map(item => {
+    const quantity = filter ? item.quantity : button(item.quantity, 'quantity-button', () => editQuantity(item));
+    if (!filter) quantity.setAttribute('aria-label', 'Review quantity for ' + item.item + ' (' + item.unit + ')');
+    const status = item.needsSize ? 'Size to confirm' : item.calculatedQuantity !== undefined ? 'Reviewed quantity'
+      : item.draftQuantity ? item.draftQuantity + ' to check' : 'Checked';
+    return tableRow(item.item, [quantity, item.unit, item.sources.join(', '),
+      node('span', status, 'badge ' + (item.draftQuantity ? 'draft' : 'reviewed'))]);
+  });
   if (!rows.length) {
     const hint = project.modules.length
       ? 'Choose each cabinet’s type and fittings in the layout to calculate its hardware.'
@@ -283,7 +291,9 @@ function renderHardware() {
 function renderComparison(example) {
   const requirement = hardwareRequirement();
   $('example-note').textContent = [example.note, requirement].filter(Boolean).join(' ');
-  const calculated = requirement ? [] : assemble(project.modules, project.rules, project.extras, project.semiModular);
+  const calculated = requirement ? [] : assemble(project.modules, project.rules, project.extras, project.semiModular, {
+    screwsByFront: project.screwsByFront,
+  });
   const rows = example.reference.map(([item, quantity, unit, remark]) => {
     const matchingNames = calculated.filter(entry => hardwareNameKey(entry.item) === hardwareNameKey(item));
     const candidate = unit ? matchingNames.find(entry => entry.unit === unit) : matchingNames.length === 1 && matchingNames[0];
@@ -375,7 +385,9 @@ function previewCabinetParts() {
   const cabinet = cabinetFromForm(new FormData(cabinetForm));
   const requirement = hardwareRequirement();
   const extras = project.extras.filter(item => item.cabinetId === cabinetEdit.id && cabinetEdit.id);
-  const items = requirement ? [] : assemble([cabinet], project.rules, extras, project.semiModular, { includeKitchenConsumables: false });
+  const items = requirement ? [] : assemble([cabinet], project.rules, extras, project.semiModular, {
+    includeKitchenConsumables: false, screwsByFront: project.screwsByFront,
+  });
   const missing = missingDetails(cabinet, project.semiModular);
   $('cabinet-missing').textContent = requirement || (missing.length ? 'Still needed: ' + missing.join(', ') + '.'
     : items.length ? 'Confirm your choices before ordering.' : 'No fittings selected.');
@@ -522,6 +534,34 @@ $('remove-item').addEventListener('click', () => {
   persist(true);
   renderHardware();
 });
+
+function editQuantity(item) {
+  quantityEdit = item;
+  $('quantity-title').textContent = item.item;
+  $('calculated-quantity').textContent = 'Calculated quantity · ' + (item.calculatedQuantity ?? item.quantity) + ' ' + item.unit;
+  $('quantity-unit').textContent = item.unit;
+  $('reviewed-quantity').value = item.quantity;
+  $('restore-calculated-quantity').hidden = item.calculatedQuantity === undefined;
+  $('quantity-dialog').showModal();
+}
+
+function saveReviewedQuantity(quantity) {
+  const key = hardwareQuantityKey(quantityEdit);
+  project.reviewedQuantities = project.reviewedQuantities.filter(item => hardwareQuantityKey(item) !== key);
+  if (quantity !== undefined) {
+    const { item, unit, needsSize } = quantityEdit;
+    project.reviewedQuantities.push({ item, unit, needsSize: Boolean(needsSize), quantity });
+  }
+  $('quantity-dialog').close();
+  persist(true);
+  renderHardware();
+}
+
+quantityForm.addEventListener('submit', event => {
+  event.preventDefault();
+  saveReviewedQuantity($('reviewed-quantity').valueAsNumber);
+});
+$('restore-calculated-quantity').addEventListener('click', () => saveReviewedQuantity());
 
 function addRuleRow(rule = { source: 'modules', item: '', unit: 'pc', rate: 1 }) {
   const row = node('div', undefined, 'rule-row');
@@ -847,7 +887,7 @@ async function importCutList(file) {
     active.modules = applyCutList(active.modules, cutList, hints, linkedIds);
     active.cutList = { name: cutList.name, panelCount: cutList.panels.length };
     const unplaced = active.modules.filter(cabinet => cabinet.cutList && cabinet.unplaced).length;
-    matchCabinets = Boolean(photo?.naturalWidth && (unplaced || active.modules.some(cutListFittingCandidate)));
+    matchCabinets = Boolean(photo?.naturalWidth && (unplaced || active.modules.some(cabinet => cutListFittingCandidate(cabinet))));
     $('underlay').checked = Boolean(unplaced && active.image);
     const rows = cutList.cabinets.reduce((count, cabinet) => count + cabinet.parts.length, 0);
     const placement = unplaced ? unplaced + ' need placement. Open a cabinet and select Place on sketch.'
@@ -997,12 +1037,20 @@ $('backup-file').addEventListener('change', async event => {
 });
 $('edit-rules').addEventListener('click', () => {
   $('rules-list').replaceChildren();
+  $('screws-by-front').checked = project.screwsByFront;
   for (const rule of project.rules) addRuleRow(rule);
   $('rules-dialog').showModal();
 });
 $('add-rule').addEventListener('click', () => addRuleRow());
 $('rules-form').addEventListener('submit', event => {
   event.preventDefault();
+  const screwsByFront = $('screws-by-front').checked;
+  if (project.screwsByFront !== screwsByFront) {
+    project.screwsByFront = screwsByFront;
+    for (const cabinet of project.modules) {
+      if (baseKinds.has(cabinet.kind)) cabinet.confirmed = false;
+    }
+  }
   project.rules = [...$('rules-list').children].map(row => {
     const get = key => row.querySelector('[name="' + key + '"]').value;
     return { source: get('source'), item: get('item').trim(), unit: get('unit'), rate: Number(get('rate')) };

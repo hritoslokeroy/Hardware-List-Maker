@@ -93,7 +93,7 @@ function dividerError(expected, seen) {
   return Math.min(direct, reversed);
 }
 
-function rankOutline(cabinet, profile, outline, imageAspect) {
+function rankOutline(cabinet, profile, outline, imageAspect, allowSidewaysDrawers = false) {
   const rows = outline.rowDividers;
   const columns = outline.columnDividers;
   const physicalRatio = outline.area.w * imageAspect / outline.area.h;
@@ -104,7 +104,7 @@ function rankOutline(cabinet, profile, outline, imageAspect) {
   const across = frontAxis === 'row' ? columns : rows;
   const error = Math.min(rowError, columnError);
   if (error > .13 || across.length >= profile.count - 1) return null;
-  if (profile.drawer && (rowError > .13 || physicalRatio < 1.15)) return null;
+  if (profile.drawer && !allowSidewaysDrawers && (rowError > .13 || physicalRatio < 1.15)) return null;
   if (upperKinds.has(cabinet.kind)) {
     if (profile.aspect >= 1.6 && aspect < 1.55) return null;
     // One division can also be a shelf or another cabinet edge. Check the
@@ -164,6 +164,37 @@ function averageOutline(options) {
   }, { x: 0, y: 0, w: 0, h: 0, weight: 0 });
   return { x: weighted.x / weighted.weight, y: weighted.y / weighted.weight,
     w: weighted.w / weighted.weight, h: weighted.h / weighted.weight };
+}
+
+// Try drawer outlines whose divisions agree with the cut fronts. The caller
+// needs a readable fitting callout before using these less certain outlines.
+export function drawerFittingOutlines(cabinet, outlines, imageAspect, occupied) {
+  const profile = matchProfile(cabinet);
+  if (!profile?.drawer) return [];
+  const parts = cabinet.cutList.parts;
+  const front = parts.find(part => /\bdoors?\b/i.test(part.name));
+  const side = parts.find(part => /\bside\s+panel\b/i.test(part.name));
+  const planRatio = front && side ? front.width / side.width : 0;
+  const ranked = [];
+  for (const outline of outlines) {
+    const match = rankOutline(cabinet, profile, outline, imageAspect, true);
+    if (!match || occupied.some(area => overlapsBox(area, match.area))) continue;
+    if (planRatio) {
+      const ratio = match.area.w * imageAspect / match.area.h;
+      const shownRatio = match.frontAxis === 'row' ? ratio : 1 / ratio;
+      match.score -= .18 * Math.abs(Math.log(shownRatio / planRatio));
+    }
+    if (match.score >= .73) ranked.push(match);
+  }
+
+  const regions = [];
+  for (const match of ranked.sort((a, b) => b.score - a.score)) {
+    const region = regions.find(group => sameOutline(group[0].area, match.area) && group[0].frontAxis === match.frontAxis);
+    if (region) {
+      if (region.length < 2 && outlineOverlap(region[0].area, match.area) < .96) region.push(match);
+    } else if (regions.length < 6) regions.push([match]);
+  }
+  return regions.flat();
 }
 
 export function matchCutListOutlines(cabinets, outlines, imageAspect) {

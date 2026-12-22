@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assemble, exportRows, hardwareNameKey, initialRules, missingDetails, newModule } from '../web/hardware.js';
+import { applyReviewedQuantities, assemble, exportRows, hardwareNameKey, initialRules, missingDetails, newModule } from '../web/hardware.js';
 import { emptyProject, normalizeProject } from '../web/projects.js';
 
 function parts(details) {
@@ -71,6 +71,49 @@ test('top-frame screws count a frame-door cabinet once regardless of door count'
     '1 × 1 L bracket': 2, '25 mm screw': 4, '5/8″ screw': 24,
   });
   assert.deepEqual(parts({ kind: 'appliance', width: 600 }), {});
+});
+
+test('factory front rates count lower doors, tandem drawers and basket fascias once', () => {
+  const modules = [
+    { ...newModule('C-1'), kind: 'base', doors: 7 },
+    { ...newModule('C-2'), kind: 'drawer', drawerSystem: 'tandem', drawers: 2 },
+    { ...newModule('C-3'), kind: 'drawer', basket: true, drawers: 3 },
+    { ...newModule('C-4'), kind: 'wall', width: 900, doors: 3 },
+  ];
+  const factory = assemble(modules, initialRules, [], true, { screwsByFront: true });
+  assert.deepEqual(factory.filter(row => row.item === '36 mm screw').map(row => [row.quantity, row.sources]),
+    [[85, ['C-1', 'C-2', 'C-3']]]);
+  assert.deepEqual(factory.filter(row => row.item === 'Drawer channel').map(row => [row.quantity, row.sources]),
+    [[3, ['C-3']]]);
+  assert.equal(factory.find(row => row.item === 'Tandem basket').quantity, 2);
+  modules[0].frameFixing = 'none';
+  assert.equal(assemble(modules, [], [], true, { screwsByFront: true }).find(row => row.item === '36 mm screw').quantity, 50);
+  assert.equal(assemble(modules, [], [], true).find(row => row.item === '36 mm screw').quantity, 16);
+  const fewerFascias = [{ ...modules[2], drawers: 2, basketFronts: 2 }];
+  const adjusted = assemble(fewerFascias, initialRules, [], true, { screwsByFront: true });
+  assert.equal(adjusted.find(row => row.item === '36 mm screw').quantity, 20);
+  assert.equal(adjusted.find(row => row.item === 'Drawer channel').quantity, 3);
+});
+
+test('factory-reviewed totals replace quantities in the same unit and retain pending sizes', () => {
+  const project = emptyProject('Reviewed kitchen');
+  project.reviewedQuantities = [
+    { item: 'Drawer channel', quantity: 3, unit: 'pair', needsSize: true },
+    { item: '5/8″ screw', quantity: 250, unit: 'pc', needsSize: false },
+  ];
+  const restored = normalizeProject(project);
+  assert.equal(restored.screwsByFront, true);
+  assert.equal(normalizeProject({ name: 'Legacy', modules: [] }).screwsByFront, false);
+  const rows = [
+    { item: 'Drawer channel', quantity: 5, unit: 'pair', needsSize: true, draftQuantity: 5, sources: ['C-2'] },
+    { item: '5/8″ screw', quantity: 168, unit: 'pc', draftQuantity: 168, sources: ['C-2'] },
+  ];
+  const [channel, screw] = applyReviewedQuantities(rows, restored.reviewedQuantities);
+  assert.deepEqual([channel.quantity, channel.calculatedQuantity, channel.draftQuantity, channel.needsSize], [3, 5, 3, true]);
+  assert.deepEqual([screw.quantity, screw.calculatedQuantity, screw.draftQuantity], [250, 168, 0]);
+  assert.match(exportRows([screw], 'Kitchen', false), /"250","pc","0","C-2","","Reviewed quantity"/);
+  const sized = { ...rows[0], needsSize: false, size: '18″' };
+  assert.equal(applyReviewedQuantities([sized], restored.reviewedQuantities)[0].quantity, 5);
 });
 
 test('upper and base quantities combine with cabinet sources and draft quantities', () => {
